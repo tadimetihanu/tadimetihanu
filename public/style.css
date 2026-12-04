@@ -847,3 +847,41 @@ body.rag-fullscreen-mode .content-area {
     border-radius: 16px !important;
     border: 1px solid #e2e8f0 !important;
 }
+
+/* ── Structured SQL Engine Full-Screen Layout ── */
+body.sql-fullscreen-mode:not(.sql-sidebar-open) .sidebar {
+    display: none !important;
+}
+
+body.sql-fullscreen-mode .content-area {
+    width: 100%;
+    min-width: 0;
+}
+
+.sql-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    margin-bottom: 12px;
+    background: var(--glass-heavy);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+#sql-workspace.sql-true-fullscreen {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 9500 !important;
+    background: var(--bg, #ffffff);
+    padding: 16px 24px !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    overflow-y: auto !important;
+    box-sizing: border-box;
+}
+
+#sql-workspace.sql-true-fullscreen .table-container {
+    max-height: calc(100vh - 380px) !important;
+}
