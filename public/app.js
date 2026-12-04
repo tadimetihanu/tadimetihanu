@@ -1520,15 +1520,18 @@ window.switchMainMode = (mode) => {
     });
 
     if (mode === 'sql') {
+        document.body.classList.remove('rag-fullscreen-mode');
+        if (ragWorkspace) ragWorkspace.classList.remove('rag-true-fullscreen');
         sqlBtn.classList.add('active');
         sqlBtn.style.background = '';
         sqlBtn.style.color = '';
         sqlWorkspace.style.display = 'block';
     } else if (mode === 'rag') {
+        document.body.classList.add('rag-fullscreen-mode');
         ragBtn.classList.add('active');
         ragBtn.style.background = '';
         ragBtn.style.color = '';
-        ragWorkspace.style.display = 'block';
+        ragWorkspace.style.display = 'flex';
 
         const targetSelect = document.getElementById('main-rag-target');
         if (targetSelect && targetSelect.children.length <= 1) {
@@ -1536,6 +1539,8 @@ window.switchMainMode = (mode) => {
                 _targets.map(t => `<option value="${t.target_id}">${t.target_name} (${t.provider_type})</option>`).join('');
         }
     } else if (mode === 'ingest') {
+        document.body.classList.remove('rag-fullscreen-mode');
+        if (ragWorkspace) ragWorkspace.classList.remove('rag-true-fullscreen');
         if (ingestBtn) {
             ingestBtn.classList.add('active');
             ingestBtn.style.background = '';
@@ -1550,6 +1555,41 @@ window.switchMainMode = (mode) => {
         }
     }
 };
+
+window.toggleRagFullscreen = () => {
+    const ragWorkspace = document.getElementById('rag-workspace');
+    const btn = document.getElementById('rag-fullscreen-btn');
+    if (!ragWorkspace) return;
+    const isFull = ragWorkspace.classList.toggle('rag-true-fullscreen');
+    if (btn) btn.textContent = isFull ? '🗗 Exit Full Screen' : '⛶ Full Screen';
+};
+
+window.toggleRagIndexPanel = () => {
+    const grid = document.getElementById('rag-split-grid');
+    const btn = document.getElementById('rag-toggle-index-btn');
+    if (!grid) return;
+    const isCollapsed = grid.classList.toggle('rag-index-collapsed');
+    if (btn) btn.textContent = isCollapsed ? '📂 Show Indexing Panel' : '📂 Hide Indexing Panel';
+};
+
+window.toggleDocMlFullscreen = () => {
+    const box = document.getElementById('doc-ml-modal-box');
+    const btn = document.getElementById('doc-ml-fullscreen-btn');
+    if (!box) return;
+    const isWindowed = box.classList.toggle('doc-ml-windowed');
+    if (btn) btn.textContent = isWindowed ? '⛶ Full Screen' : '🗗 Windowed';
+};
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const ragWorkspace = document.getElementById('rag-workspace');
+        if (ragWorkspace && ragWorkspace.classList.contains('rag-true-fullscreen')) {
+            ragWorkspace.classList.remove('rag-true-fullscreen');
+            const btn = document.getElementById('rag-fullscreen-btn');
+            if (btn) btn.textContent = '⛶ Full Screen';
+        }
+    }
+});
 
 
 window.handleIngestTypeChange = (type) => {

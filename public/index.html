@@ -559,9 +559,23 @@
 
                 <!-- 🧠 RAG WORKSPACE -->
                 <div id="rag-workspace" style="display:none;">
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+                    <div class="rag-toolbar">
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <span style="font-size:1.15rem;">🧠</span>
+                            <div>
+                                <div style="font-weight:700; font-size:0.95rem; color:var(--text);">Unstructured Data Search</div>
+                                <div style="font-size:0.75rem; color:var(--text-muted);">Index unstructured files (PDF, TXT, Docs) and query them with AI</div>
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <button id="rag-toggle-index-btn" class="btn btn-secondary" style="font-size:0.78rem; padding:6px 12px;" onclick="window.toggleRagIndexPanel()">📂 Hide Indexing Panel</button>
+                            <button id="rag-fullscreen-btn" class="btn btn-secondary" style="font-size:0.78rem; padding:6px 12px;" onclick="window.toggleRagFullscreen()">⛶ Full Screen</button>
+                        </div>
+                    </div>
+
+                    <div id="rag-split-grid" class="rag-split-grid">
                         <!-- Indexing Panel -->
-                        <div style="background:var(--glass-heavy); padding:20px; border-radius:15px; border:1px solid var(--border);">
+                        <div class="rag-index-panel">
                             <h3 style="margin-top:0; color:var(--accent);">1. Index Document</h3>
                             <div class="field-group">
                                 <label class="cfg-lbl">Target Vector DB</label>
@@ -610,20 +624,20 @@
                         </div>
                         
                         <!-- Query Panel -->
-                        <div style="background:var(--glass-heavy); padding:20px; border-radius:15px; border:1px solid var(--border); display:flex; flex-direction:column; min-height: 400px;">
+                        <div class="rag-chat-panel">
                             <h3 style="margin-top:0; color:#1d1d1f;">2. Chat / Query</h3>
-                            <div id="main-rag-chat-history" style="flex:1; background:#f5f5f7; border-radius:8px; padding:15px; overflow-y:auto; font-size:0.95rem; margin-bottom:15px; border:1px solid var(--border); color:#1d1d1f; display:flex; flex-direction:column; gap:12px;">
+                            <div id="main-rag-chat-history">
                                 <div style="color:var(--text-muted); font-style:italic;">Ask questions against your indexed documents...</div>
                             </div>
-                            <div style="display:flex; gap:10px;">
+                            <div style="display:flex; gap:10px; flex-wrap:wrap;">
                                 <select id="main-rag-search-mode" class="cfg-input" style="width:230px;">
                                     <option value="semantic">Semantic Search</option>
                                     <option value="keyword">Full-Text Keyword Search</option>
                                     <option value="hybrid">✨ AI Hybrid Search (RRF)</option>
                                     <option value="exhaustive">📚 Full Document Scan (Exact Count)</option>
                                 </select>
-                                <input id="main-rag-query-input" class="cfg-input" style="flex:1; font-size: 1rem; padding: 12px;" placeholder="What does the document say about..." onkeydown="if(event.key==='Enter') window.queryRag(true)">
-                                <button class="btn" style="background:#000000; color:white; border:none; padding: 0 20px; font-size: 1rem;" onclick="window.queryRag(true)">Send</button>
+                                <input id="main-rag-query-input" class="cfg-input" style="flex:1; min-width:220px; font-size: 1rem; padding: 12px;" placeholder="What does the document say about..." onkeydown="if(event.key==='Enter') window.queryRag(true)">
+                                <button class="btn" style="background:#000000; color:white; border:none; padding: 0 24px; font-size: 1rem;" onclick="window.queryRag(true)">Send</button>
                             </div>
                         </div>
                     </div>
@@ -1687,7 +1701,7 @@
 
     <!-- ── Document ML Intelligence Center & Verification Modal ── -->
     <div class="modal-overlay" id="doc-intelligence-modal" onclick="if(event.target.id==='doc-intelligence-modal') window.closeDocumentIntelligenceModal()" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.7); z-index:9999; backdrop-filter:blur(4px); align-items:center; justify-content:center;">
-        <div class="modal" style="width:1050px; max-width:95vw; max-height:90vh; background:#ffffff; border-radius:16px; box-shadow:0 25px 50px -12px rgba(0,0,0,0.25); display:flex; flex-direction:column; overflow:hidden; border:1px solid #e2e8f0; font-family:'Outfit', sans-serif;">
+        <div id="doc-ml-modal-box" class="modal doc-ml-modal-box" style="background:#ffffff; box-shadow:0 25px 50px -12px rgba(0,0,0,0.25); display:flex; flex-direction:column; overflow:hidden; font-family:'Outfit', sans-serif;">
             
             <!-- Modal Header -->
             <div style="background:linear-gradient(135deg, #1e1b4b, #312e81, #4338ca); padding:20px 28px; color:white; display:flex; justify-content:space-between; align-items:center;">
@@ -1702,6 +1716,7 @@
                     <span id="doc-ml-status-pill" style="font-size:0.72rem; font-weight:700; background:rgba(16,185,129,0.2); color:#a7f3d0; border:1px solid rgba(16,185,129,0.4); padding:4px 10px; border-radius:20px;">
                         🟢 Online (CPU/GPU Ready)
                     </span>
+                    <button id="doc-ml-fullscreen-btn" onclick="window.toggleDocMlFullscreen()" style="background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.25); color:white; font-size:0.78rem; font-weight:600; padding:5px 10px; border-radius:8px; cursor:pointer;">🗗 Windowed</button>
                     <button onclick="window.closeDocumentIntelligenceModal()" style="background:none; border:none; color:white; font-size:1.4rem; cursor:pointer; line-height:1; opacity:0.8; transition:opacity 0.2s;">✕</button>
                 </div>
             </div>
