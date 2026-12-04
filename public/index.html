@@ -645,6 +645,19 @@
 
                 <!-- 💻 SQL WORKSPACE -->
                 <div id="sql-workspace">
+                    <div class="sql-toolbar">
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <span style="font-size:1.15rem;">💻</span>
+                            <div>
+                                <div style="font-weight:700; font-size:0.95rem; color:var(--text);">Structured SQL Engine</div>
+                                <div style="font-size:0.75rem; color:var(--text-muted);">Query Parquet, Iceberg, ORC, CSV, and JSON across cloud storage</div>
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <button id="sql-toggle-sidebar-btn" class="btn btn-secondary" style="font-size:0.78rem; padding:6px 12px;" onclick="window.toggleSqlSidebar()">📂 Show Explorer Sidebar</button>
+                            <button id="sql-fullscreen-btn" class="btn btn-secondary" style="font-size:0.78rem; padding:6px 12px;" onclick="window.toggleSqlFullscreen()">⛶ Full Screen</button>
+                        </div>
+                    </div>
                 <!-- 🆕 Persistent Dashboard Section (Hidden if empty) -->
                 <div id="main-dashboard" style="display:none; margin-bottom:20px; background:rgba(15,23,42,0.4); border:1px solid var(--border); border-radius:15px; padding:20px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">

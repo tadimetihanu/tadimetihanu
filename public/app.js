@@ -1521,13 +1521,16 @@ window.switchMainMode = (mode) => {
 
     if (mode === 'sql') {
         document.body.classList.remove('rag-fullscreen-mode');
+        document.body.classList.add('sql-fullscreen-mode');
         if (ragWorkspace) ragWorkspace.classList.remove('rag-true-fullscreen');
         sqlBtn.classList.add('active');
         sqlBtn.style.background = '';
         sqlBtn.style.color = '';
         sqlWorkspace.style.display = 'block';
     } else if (mode === 'rag') {
+        document.body.classList.remove('sql-fullscreen-mode');
         document.body.classList.add('rag-fullscreen-mode');
+        if (sqlWorkspace) sqlWorkspace.classList.remove('sql-true-fullscreen');
         ragBtn.classList.add('active');
         ragBtn.style.background = '';
         ragBtn.style.color = '';
@@ -1540,7 +1543,9 @@ window.switchMainMode = (mode) => {
         }
     } else if (mode === 'ingest') {
         document.body.classList.remove('rag-fullscreen-mode');
+        document.body.classList.remove('sql-fullscreen-mode');
         if (ragWorkspace) ragWorkspace.classList.remove('rag-true-fullscreen');
+        if (sqlWorkspace) sqlWorkspace.classList.remove('sql-true-fullscreen');
         if (ingestBtn) {
             ingestBtn.classList.add('active');
             ingestBtn.style.background = '';
@@ -1554,6 +1559,20 @@ window.switchMainMode = (mode) => {
                 _targets.map(t => `<option value="${t.target_id}">${t.target_name} (${t.provider_type})</option>`).join('');
         }
     }
+};
+
+window.toggleSqlFullscreen = () => {
+    const sqlWorkspace = document.getElementById('sql-workspace');
+    const btn = document.getElementById('sql-fullscreen-btn');
+    if (!sqlWorkspace) return;
+    const isFull = sqlWorkspace.classList.toggle('sql-true-fullscreen');
+    if (btn) btn.textContent = isFull ? '🗗 Exit Full Screen' : '⛶ Full Screen';
+};
+
+window.toggleSqlSidebar = () => {
+    const btn = document.getElementById('sql-toggle-sidebar-btn');
+    const isOpen = document.body.classList.toggle('sql-sidebar-open');
+    if (btn) btn.textContent = isOpen ? '📂 Hide Explorer Sidebar' : '📂 Show Explorer Sidebar';
 };
 
 window.toggleRagFullscreen = () => {
@@ -1588,6 +1607,20 @@ document.addEventListener('keydown', (e) => {
             const btn = document.getElementById('rag-fullscreen-btn');
             if (btn) btn.textContent = '⛶ Full Screen';
         }
+        const sqlWorkspace = document.getElementById('sql-workspace');
+        if (sqlWorkspace && sqlWorkspace.classList.contains('sql-true-fullscreen')) {
+            sqlWorkspace.classList.remove('sql-true-fullscreen');
+            const btn = document.getElementById('sql-fullscreen-btn');
+            if (btn) btn.textContent = '⛶ Full Screen';
+        }
+    }
+});
+
+// Ensure Structured SQL screen starts in full-width mode on initial page load
+document.addEventListener('DOMContentLoaded', () => {
+    const sqlWorkspace = document.getElementById('sql-workspace');
+    if (sqlWorkspace && sqlWorkspace.style.display !== 'none') {
+        document.body.classList.add('sql-fullscreen-mode');
     }
 });
 
