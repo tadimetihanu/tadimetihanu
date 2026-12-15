@@ -5062,7 +5062,13 @@ window.runLiveSimilarity = async () => {
     const refText = document.getElementById('doc-sim-ref')?.value?.trim();
     const candText = document.getElementById('doc-sim-cand')?.value?.trim();
     const resultBox = document.getElementById('doc-sim-results');
-    if (!refText || !candText || !resultBox) return;
+    if (!resultBox) return;
+    if (!refText || !candText) {
+        if (typeof showToast === 'function') {
+            showToast('Please provide both Reference and Candidate document text.', 'warning');
+        }
+        return;
+    }
 
     resultBox.innerHTML = '<div style="color:#64748b;">⌛ Analyzing cryptographic SHA-256 and MinHash Jaccard token shingles...</div>';
 
@@ -5071,11 +5077,15 @@ window.runLiveSimilarity = async () => {
             document_id: "doc_ref",
             target_text: refText,
             candidate_documents: [
-                { document_id: "doc_cand_1", raw_text: candText },
-                { document_id: "doc_cand_exact", raw_text: refText }
+                { document_id: "doc_cand_1", raw_text: candText }
             ]
         };
         const res = await apiFetch('/api/ml/document/similarity', { method: 'POST', body: payload });
+        if (res && res.success === false && res.error) throw new Error(res.error);
+
+        const hasExact = Boolean(res.exact_duplicates?.length);
+        const hasNear = Boolean(res.near_duplicates?.length);
+        const hasSemantic = Boolean(res.semantic_similar?.length);
 
         resultBox.innerHTML = `
             <div style="display:flex; flex-direction:column; gap:8px;">
@@ -5083,14 +5093,24 @@ window.runLiveSimilarity = async () => {
                     <span style="font-size:0.8rem; font-weight:700; color:#0f172a;">Similarity Analysis Report</span>
                     <span style="font-size:0.68rem; color:#64748b;">⏱️ Latency: ${res.inference_latency_ms}ms</span>
                 </div>
-                ${res.exact_duplicates?.length ? `
+                ${hasExact ? `
                     <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 12px; font-size:0.75rem; color:#991b1b;">
-                        <b>🔒 EXACT DUPLICATE DETECTED</b>: Matches document '${res.exact_duplicates[0].matched_document_id}' with identical SHA-256 hash (100% match).
+                        <b>🔒 EXACT DUPLICATE DETECTED</b>: Candidate matches Reference with identical SHA-256 hash (100% match).
                     </div>
                 ` : ''}
-                ${res.near_duplicates?.length ? `
+                ${hasNear ? `
                     <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:8px 12px; font-size:0.75rem; color:#1e40af;">
-                        <b>🧬 NEAR DUPLICATE DETECTED</b>: Matches document '${res.near_duplicates[0].matched_document_id}' with <b>${Math.round(res.near_duplicates[0].similarity_score * 100)}%</b> token overlap via MinHash shingles.
+                        <b>🧬 NEAR DUPLICATE DETECTED</b>: Candidate shares <b>${Math.round(res.near_duplicates[0].similarity_score * 100)}%</b> token overlap via MinHash shingles.
+                    </div>
+                ` : ''}
+                ${!hasExact && !hasNear && hasSemantic ? `
+                    <div style="background:#fefce8; border:1px solid #fde68a; border-radius:6px; padding:8px 12px; font-size:0.75rem; color:#854d0e;">
+                        <b>🔍 SIMILAR CONTENT</b>: Candidate has <b>${Math.round(res.semantic_similar[0].similarity_score * 100)}%</b> shingle overlap with Reference.
+                    </div>
+                ` : ''}
+                ${!hasExact && !hasNear && !hasSemantic ? `
+                    <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:8px 12px; font-size:0.75rem; color:#166534;">
+                        <b>✅ NO DUPLICATE DETECTED</b>: Candidate document is distinct from Reference document (below exact/near-duplicate threshold).
                     </div>
                 ` : ''}
             </div>
