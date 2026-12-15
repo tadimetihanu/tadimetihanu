@@ -28,13 +28,18 @@ CATEGORY_PATTERNS = {
         r"ebitda", r"fiscal year", r"net income", r"gross margin", r"operating expenses", r"quarterly earnings"
     ],
     "Invoices": [
-        r"invoice\s*#?", r"bill to", r"remit to", r"due date", r"subtotal", r"total amount due",
-        r"tax id", r"payment terms", r"itemized charges", r"vat #", r"invoice number"
+        r"\btax invoice\b", r"\binvoice\b", r"\bbill to\b", r"\bremit to\b", r"\bdue date\b",
+        r"\bsubtotal\b", r"\btotal amount due\b", r"\btotal due\b", r"\btax id\b", r"\bgstin\b",
+        r"\bpayment terms\b", r"\bitemized charges\b", r"\bvat #", r"\binvoice number\b"
     ],
     "Contracts": [
-        r"master services agreement", r"non-disclosure agreement", r"nda", r"by and between",
-        r"whereas", r"in witness whereof", r"indemnification", r"confidentiality agreement",
-        r"terms and conditions", r"governing law", r"severability"
+        r"\bmaster services agreement\b", r"\bsupplier services agreement\b", r"\bservices agreement\b",
+        r"\bnon-disclosure agreement\b", r"\bnda\b", r"\bby and between\b", r"\bwhereas\b",
+        r"\bin witness whereof\b", r"\bindemnification\b", r"\bconfidentiality agreement\b",
+        r"\bconfidential(?:ity)?\b", r"\bterms and conditions\b", r"\bgoverning law\b",
+        r"\bseverability\b", r"\bcontract id\b", r"\bcontract\b", r"\bagreement\b",
+        r"\beffective date\b", r"\binitial term\b", r"\bnotice period\b", r"\btermination\b",
+        r"\bmaterial breach\b", r"\bsignatory\b"
     ],
     "Legal Documents": [
         r"court of", r"plaintiff", r"defendant", r"jurisdiction", r"affidavit", r"subpoena",
@@ -175,10 +180,13 @@ class DocumentClassifier:
                 matches = len(re.findall(pat, lower_text))
                 match_count += matches
 
-            # Also check direct category name and token occurrences
-            cat_words = [w.lower() for w in re.findall(r"\b[A-Za-z0-9]+\b", cat) if len(w) > 2]
-            for cw in cat_words:
-                match_count += len(re.findall(r"\b" + re.escape(cw) + r"\b", lower_text)) * 2
+            # For custom categories without curated patterns, match category tokens directly
+            if cat not in CATEGORY_PATTERNS:
+                cat_words = [w.lower() for w in re.findall(r"\b[A-Za-z0-9]+\b", cat) if len(w) > 2]
+                for cw in cat_words:
+                    match_count += len(re.findall(r"\b" + re.escape(cw) + r"\b", lower_text)) * 2
+            else:
+                match_count += len(re.findall(r"\b" + re.escape(cat.lower()) + r"\b", lower_text)) * 2
 
             # Base score proportional to match density
             scores[cat] = match_count

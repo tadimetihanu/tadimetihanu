@@ -34,6 +34,28 @@ class TestDocumentClassification(unittest.TestCase):
         self.assertEqual(resp.primary_category, "Contracts")
         self.assertGreater(resp.confidence_score, 70.0)
 
+    def test_supplier_agreement_with_customer_mentions_classification(self):
+        req = DocumentClassifyRequest(
+            tenant_id="tenant_beta",
+            document_id="doc_ctr_supplier_04",
+            text=(
+                "SUPPLIER SERVICES AGREEMENT\n"
+                "This Supplier Services Agreement is made between Sunrise Manufacturing Limited (Customer) "
+                "and ABC Technologies Private Limited (Supplier).\n"
+                "Contract ID: SUN-ABC-MSA-2026-031\n"
+                "Effective date: 01 November 2026\n"
+                "Initial term: Three (3) years\n"
+                "Governing law: Laws of India\n"
+                "The Customer will pay valid, undisputed invoices within 30 calendar days.\n"
+                "Customer signatory: Ananya Rao\n"
+                "Supplier signatory: Priya Sharma"
+            )
+        )
+        resp = self.classifier.classify(req)
+        self.assertTrue(resp.success)
+        self.assertEqual(resp.primary_category, "Contracts")
+        self.assertGreater(resp.confidence_score, 80.0)
+
     def test_custom_categories(self):
         custom = ["Medical Records", "Tax Filing", "Shipping Manifest"]
         req = DocumentClassifyRequest(
