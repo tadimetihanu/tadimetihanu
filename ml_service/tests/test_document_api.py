@@ -166,5 +166,55 @@ class TestDocumentAPIEndpoints(unittest.TestCase):
         self.assertGreater(resp.predicted_execution_duration_ms, 0)
         self.assertGreater(resp.predicted_cost_usd, 0.0)
 
+    def test_extract_text_txt_and_docx_and_endpoint(self):
+        """Verifies plain-text, DOCX extraction, unsupported rejection, and FastAPI upload route."""
+        import io
+        import zipfile
+        from fastapi.testclient import TestClient
+        from ml_service.app import app
+        from ml_service.document_intelligence.extractor import extract_text_from_bytes
+
+        # 1. Plain text
+        txt_res = extract_text_from_bytes("invoice.txt", b"INVOICE #INV-1001\nTotal: $500.00")
+        self.assertTrue(txt_res["success"])
+        self.assertEqual(txt_res["extension"], ".txt")
+        self.assertIn("INV-1001", txt_res["text"])
+
+        # 2. In-memory DOCX
+        docx_buf = io.BytesIO()
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>Master Services Agreement</w:t></w:r></w:p></w:body>'
+            '</w:document>'
+        )
+        with zipfile.ZipFile(docx_buf, "w") as zf:
+            zf.writestr("word/document.xml", doc_xml)
+        docx_res = extract_text_from_bytes("contract.docx", docx_buf.getvalue())
+        self.assertTrue(docx_res["success"])
+        self.assertEqual(docx_res["extension"], ".docx")
+        self.assertIn("Master Services Agreement", docx_res["text"])
+
+        # 3. Unsupported binary rejection
+        with self.assertRaises(ValueError):
+            extract_text_from_bytes("image.png", b"\x89PNG\r\n\x1a\n\x00\x00")
+
+        # 4. FastAPI endpoint auth + multipart upload
+        client = TestClient(app)
+        unauth = client.post("/api/ml/document/extract-text", files={"file": ("note.txt", b"hello world", "text/plain")})
+        self.assertEqual(unauth.status_code, 401)
+
+        ok_resp = client.post(
+            "/api/ml/document/extract-text",
+            headers={"X-API-Key": ML_SERVICE_API_KEY, "X-Tenant-ID": "tenant_api_1"},
+            files={"file": ("note.txt", b"Quarterly EBITDA increased 18%", "text/plain")}
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        body = ok_resp.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["tenant_id"], "tenant_api_1")
+        self.assertEqual(body["filename"], "note.txt")
+        self.assertIn("EBITDA", body["text"])
+
 if __name__ == "__main__":
     unittest.main()

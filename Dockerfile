@@ -29,11 +29,11 @@ RUN npm install
 RUN pip3 install --no-cache-dir --break-system-packages \
     pandas scikit-learn xgboost fastapi uvicorn \
     pyspark==3.5.1 \
-    pymilvus langchain-community langchain-text-splitters langchain-openai langchain-core pypdf \
+    pymilvus langchain-community langchain-text-splitters langchain-openai langchain-core pypdf python-multipart \
     || pip3 install --no-cache-dir \
     pandas scikit-learn xgboost fastapi uvicorn \
     pyspark==3.5.1 \
-    pymilvus langchain-community langchain-text-splitters langchain-openai langchain-core pypdf \
+    pymilvus langchain-community langchain-text-splitters langchain-openai langchain-core pypdf python-multipart \
     || true
 
 # Add Hadoop-AWS and AWS SDK jars to PySpark for Cloudflare R2 / S3 / MinIO support

@@ -241,3 +241,17 @@ class ModelEvaluateResponse(BaseModel):
     metrics: Dict[str, Any]
     baseline_comparison: Dict[str, Any]
     evaluated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+# ── Document Text Extraction (Upload Support) ───────────────────────
+class DocumentExtractTextResponse(BaseModel):
+    success: bool = True
+    tenant_id: str = "default"
+    filename: str
+    extension: str
+    size_bytes: int
+    page_count: int
+    char_count: int
+    word_count: int
+    text: str
+    chunks: List[DocumentChunk] = Field(default_factory=list)

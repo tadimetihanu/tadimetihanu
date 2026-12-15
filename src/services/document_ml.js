@@ -50,6 +50,34 @@ async function forwardToMlService(endpoint, method = 'POST', body = null, tenant
     }
 }
 
+async function forwardFileToMlService(endpoint, fileBuffer, filename, mimetype = 'application/octet-stream', tenantId = 'default') {
+    const url = `${ML_SERVICE_URL}${endpoint}`;
+    const formData = new FormData();
+    const blob = new Blob([fileBuffer], { type: mimetype || 'application/octet-stream' });
+    formData.append('file', blob, filename || 'document.txt');
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'X-API-Key': ML_SERVICE_API_KEY,
+                'X-Tenant-ID': tenantId
+            },
+            body: formData,
+            signal: controller.signal
+        });
+        clearTimeout(timeout);
+        const data = await response.json().catch(() => ({}));
+        return { ok: response.ok, status: response.status, data };
+    } catch (err) {
+        clearTimeout(timeout);
+        return { ok: false, status: 503, error: `ML Service communication failed: ${err.message}` };
+    }
+}
+
 async function runDocumentMlTestSuite() {
     return new Promise((resolve) => {
         const scriptPath = path.join(process.cwd(), 'run_document_ml_suite.py');
@@ -126,5 +154,6 @@ async function runDocumentMlTestSuite() {
 
 module.exports = {
     forwardToMlService,
+    forwardFileToMlService,
     runDocumentMlTestSuite
 };

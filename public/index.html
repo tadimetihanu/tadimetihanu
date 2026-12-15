@@ -1792,6 +1792,27 @@
                         </div>
                     </div>
 
+                    <!-- Document Upload Dropzone & Auto-Populate Bar -->
+                    <div id="doc-ml-upload-zone"
+                        ondragover="event.preventDefault(); this.style.borderColor='#4338ca'; this.style.background='#eef2ff';"
+                        ondragleave="this.style.borderColor='#cbd5e1'; this.style.background='#f8fafc';"
+                        ondrop="window.handleDocMlFileDrop(event)"
+                        style="border:1.5px dashed #cbd5e1; background:#f8fafc; border-radius:10px; padding:12px 14px; margin-bottom:14px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; transition:all 0.15s ease;">
+                        <div style="display:flex; align-items:center; gap:10px; min-width:240px; flex:1;">
+                            <span style="font-size:1.25rem; background:#e0e7ff; color:#4338ca; width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">📄</span>
+                            <div>
+                                <div style="font-size:0.78rem; font-weight:700; color:#1e293b;">Upload a Document to Test with ML</div>
+                                <div id="doc-ml-upload-status" style="font-size:0.7rem; color:#64748b;">Drag & drop or browse (.pdf, .docx, .txt, .md, .csv, .json, .log) — auto-fills Classification, NER, Summarization & Similarity.</div>
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <input type="file" id="doc-ml-file-input" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml" style="display:none;" onchange="window.uploadDocMlFile(this.files[0])">
+                            <button type="button" class="btn btn-secondary" id="doc-ml-upload-btn" onclick="document.getElementById('doc-ml-file-input').click()" style="font-size:0.73rem; font-weight:700; padding:6px 12px; border:1px solid #c7d2fe; background:#eef2ff; color:#4338ca; border-radius:6px; cursor:pointer;">📤 Upload Document</button>
+                            <button type="button" class="btn btn-primary" id="doc-ml-run-active-btn" onclick="window.runActiveDocMlTab()" style="display:none; font-size:0.73rem; font-weight:700; padding:6px 12px; background:#059669; border-color:#059669; color:white; border-radius:6px; cursor:pointer;">⚡ Run Active Tab</button>
+                            <button type="button" class="btn btn-secondary" id="doc-ml-clear-upload-btn" onclick="window.clearUploadedDocMlFile()" style="display:none; font-size:0.72rem; padding:6px 10px; border-radius:6px; cursor:pointer;">✕ Clear</button>
+                        </div>
+                    </div>
+
                     <!-- Tabs Navigation -->
                     <div style="display:flex; gap:8px; border-bottom:1px solid #e2e8f0; padding-bottom:8px; margin-bottom:18px; overflow-x:auto;">
                         <button class="doc-ml-tab-btn active" onclick="window.switchDocMlTab('classification')" id="tab-btn-doc-classification" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">📑 Classification</button>
@@ -1812,6 +1833,8 @@
                             <button class="btn btn-secondary" onclick="window.loadDocSample('financial')" style="font-size:0.72rem; padding:3px 8px;">Earnings Report (10-K)</button>
                             <button class="btn btn-secondary" onclick="window.loadDocSample('tech')" style="font-size:0.72rem; padding:3px 8px;">Kubernetes Spec</button>
                             <button class="btn btn-secondary" onclick="window.loadDocSample('custom_shipping')" style="font-size:0.72rem; padding:3px 8px;">Shipping Manifest</button>
+                            <button class="btn btn-secondary" onclick="window.loadDocSample('purchase_order')" style="font-size:0.72rem; padding:3px 8px;">Purchase Order</button>
+                            <button class="btn btn-secondary" onclick="window.loadDocSample('custom_medical')" style="font-size:0.72rem; padding:3px 8px;">Medical Record (Custom)</button>
                         </div>
                         <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
                             <div>
@@ -1830,6 +1853,12 @@
 
                     <!-- Tab 2: Named Entity Recognition -->
                     <div id="doc-ml-tab-ner" class="doc-ml-tab-content" style="display:none;">
+                        <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+                            <span style="font-size:0.75rem; font-weight:700; color:#64748b;">Preset Samples:</span>
+                            <button class="btn btn-secondary" onclick="window.loadNerSample('apex_invoice')" style="font-size:0.72rem; padding:3px 8px;">Apex Invoice</button>
+                            <button class="btn btn-secondary" onclick="window.loadNerSample('meridian_invoice')" style="font-size:0.72rem; padding:3px 8px;">Meridian Invoice</button>
+                            <button class="btn btn-secondary" onclick="window.loadNerSample('purchase_order')" style="font-size:0.72rem; padding:3px 8px;">Purchase Order</button>
+                        </div>
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                             <span style="font-size:0.75rem; font-weight:700; color:#64748b;">Target Document Text:</span>
                             <button class="btn btn-primary" onclick="window.runLiveNer()" style="background:#059669; border-color:#059669; color:white; font-size:0.75rem; padding:6px 16px; border-radius:6px; font-weight:700;">Extract Entities</button>
@@ -1850,6 +1879,12 @@ Tax ID: 12-3456789</textarea>
 
                     <!-- Tab 3: Reranker -->
                     <div id="doc-ml-tab-rerank" class="doc-ml-tab-content" style="display:none;">
+                        <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+                            <span style="font-size:0.75rem; font-weight:700; color:#64748b;">Preset Queries:</span>
+                            <button class="btn btn-secondary" onclick="window.loadRerankSample('duckdb')" style="font-size:0.72rem; padding:3px 8px;">DuckDB Optimizer</button>
+                            <button class="btn btn-secondary" onclick="window.loadRerankSample('parquet')" style="font-size:0.72rem; padding:3px 8px;">Parquet Storage</button>
+                            <button class="btn btn-secondary" onclick="window.loadRerankSample('weather')" style="font-size:0.72rem; padding:3px 8px;">SF Weather</button>
+                        </div>
                         <div style="margin-bottom:10px;">
                             <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Search Query</label>
                             <div style="display:flex; gap:10px;">
@@ -1864,13 +1899,31 @@ Tax ID: 12-3456789</textarea>
 
                     <!-- Tab 4: Similarity -->
                     <div id="doc-ml-tab-similarity" class="doc-ml-tab-content" style="display:none;">
+                        <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+                            <span style="font-size:0.75rem; font-weight:700; color:#64748b;">Preset Pairs:</span>
+                            <button class="btn btn-secondary" onclick="window.loadSimilaritySample('nda')" style="font-size:0.72rem; padding:3px 8px;">NDA Near-Duplicate</button>
+                            <button class="btn btn-secondary" onclick="window.loadSimilaritySample('sla')" style="font-size:0.72rem; padding:3px 8px;">SLA Near-Duplicate</button>
+                            <button class="btn btn-secondary" onclick="window.loadSimilaritySample('exact')" style="font-size:0.72rem; padding:3px 8px;">Exact Match</button>
+                        </div>
                         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:10px;">
                             <div>
-                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Reference Document</label>
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                                    <label style="font-size:0.75rem; font-weight:700; color:#475569;">Reference Document</label>
+                                    <div>
+                                        <input type="file" id="doc-sim-ref-file" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml" style="display:none;" onchange="window.uploadDocToTargetInput(this.files[0], 'doc-sim-ref', this)">
+                                        <button type="button" class="btn btn-secondary" onclick="document.getElementById('doc-sim-ref-file').click()" style="font-size:0.68rem; padding:2px 8px;">📄 Upload Ref</button>
+                                    </div>
+                                </div>
                                 <textarea id="doc-sim-ref" rows="4" style="width:100%; border:1px solid #cbd5e1; border-radius:8px; padding:8px; font-size:0.78rem;">Standard non-disclosure agreement entered into by and between Acme Corp and Beta LLC on 2026-01-01 with confidentiality obligations.</textarea>
                             </div>
                             <div>
-                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Candidate Document (Near-Duplicate)</label>
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                                    <label style="font-size:0.75rem; font-weight:700; color:#475569;">Candidate Document (Near-Duplicate)</label>
+                                    <div>
+                                        <input type="file" id="doc-sim-cand-file" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml" style="display:none;" onchange="window.uploadDocToTargetInput(this.files[0], 'doc-sim-cand', this)">
+                                        <button type="button" class="btn btn-secondary" onclick="document.getElementById('doc-sim-cand-file').click()" style="font-size:0.68rem; padding:2px 8px;">📄 Upload Candidate</button>
+                                    </div>
+                                </div>
                                 <textarea id="doc-sim-cand" rows="4" style="width:100%; border:1px solid #cbd5e1; border-radius:8px; padding:8px; font-size:0.78rem;">Standard non-disclosure agreement entered into by and between Acme Corp and Beta LLC on 2026-01-02 with confidentiality obligations.</textarea>
                             </div>
                         </div>
@@ -1884,9 +1937,14 @@ Tax ID: 12-3456789</textarea>
 
                     <!-- Tab 5: Anomalies -->
                     <div id="doc-ml-tab-anomalies" class="doc-ml-tab-content" style="display:none;">
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                            <span style="font-size:0.75rem; font-weight:700; color:#64748b;">Preset Financial Invoices Batch:</span>
-                            <button class="btn btn-primary" onclick="window.runLiveAnomalies()" style="background:#dc2626; border-color:#dc2626; color:white; font-size:0.75rem; padding:6px 16px; border-radius:6px; font-weight:700;">Detect Financial Anomalies</button>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+                            <span id="doc-anomalies-batch-label" style="font-size:0.75rem; font-weight:700; color:#64748b;">Preset Financial Invoices Batch (4 records):</span>
+                            <div style="display:flex; gap:8px; align-items:center;">
+                                <input type="file" id="doc-anomalies-file" accept=".json,.csv" style="display:none;" onchange="window.uploadAnomaliesBatchFile(this.files[0], this)">
+                                <button type="button" class="btn btn-secondary" onclick="document.getElementById('doc-anomalies-file').click()" style="font-size:0.72rem; padding:5px 10px;">📄 Upload Batch (JSON/CSV)</button>
+                                <button type="button" class="btn btn-secondary" id="doc-anomalies-reset-btn" onclick="window.resetAnomaliesBatch()" style="display:none; font-size:0.72rem; padding:5px 10px;">↺ Reset Preset</button>
+                                <button class="btn btn-primary" onclick="window.runLiveAnomalies()" style="background:#dc2626; border-color:#dc2626; color:white; font-size:0.75rem; padding:6px 16px; border-radius:6px; font-weight:700;">Detect Financial Anomalies</button>
+                            </div>
                         </div>
                         <div id="doc-anomalies-results" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
                             <span style="font-size:0.78rem; color:#94a3b8;">Click "Detect Financial Anomalies" to evaluate Isolation Forest and statistical checks.</span>
@@ -1895,6 +1953,11 @@ Tax ID: 12-3456789</textarea>
 
                     <!-- Tab 6: Summarization -->
                     <div id="doc-ml-tab-summarize" class="doc-ml-tab-content" style="display:none;">
+                        <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+                            <span style="font-size:0.75rem; font-weight:700; color:#64748b;">Preset Samples:</span>
+                            <button class="btn btn-secondary" onclick="window.loadSummarizeSample('q3_benchmark')" style="font-size:0.72rem; padding:3px 8px;">Q3 Benchmark</button>
+                            <button class="btn btn-secondary" onclick="window.loadSummarizeSample('q4_review')" style="font-size:0.72rem; padding:3px 8px;">Q4 Lakehouse Review</button>
+                        </div>
                         <div style="display:flex; gap:10px; margin-bottom:8px; align-items:center;">
                             <select id="doc-summarize-type" style="border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.75rem;">
                                 <option value="executive">Executive Summary</option>
@@ -2041,6 +2104,6 @@ Tax ID: 12-3456789</textarea>
         </div>
     </div>
 
-    <script src="app.js?v=23"></script>
+    <script src="app.js?v=24"></script>
 </body>
 </html>

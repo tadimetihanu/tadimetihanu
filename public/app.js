@@ -3199,8 +3199,12 @@ async function apiFetch(path, options={}) {
         ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
         ...options.headers
     };
+    const fetchOpts = { ...options, headers };
+    if (fetchOpts.body && typeof fetchOpts.body === 'object' && !(fetchOpts.body instanceof FormData) && !(fetchOpts.body instanceof Blob)) {
+        fetchOpts.body = JSON.stringify(fetchOpts.body);
+    }
     try {
-        const res = await fetch(path, { ...options, headers });
+        const res = await fetch(path, fetchOpts);
         const data = await res.json().catch(() => ({}));
         if ((res.status === 401 || (res.status === 403 && data.error === 'Token expired or invalid')) && !path.includes('/api/auth/login')) {
             localStorage.removeItem('ciq_token');
@@ -4495,7 +4499,12 @@ window.closeDocumentIntelligenceModal = () => {
     if (modal) modal.style.display = 'none';
 };
 
+window._activeDocMlTab = 'classification';
+window._uploadedDocMlCtx = null;
+window._customAnomalyRecords = null;
+
 window.switchDocMlTab = (tab) => {
+    window._activeDocMlTab = tab;
     const tabs = ['classification', 'ner', 'rerank', 'similarity', 'anomalies', 'summarize', 'models'];
     tabs.forEach(t => {
         const content = document.getElementById('doc-ml-tab-' + t);
@@ -4516,6 +4525,209 @@ window.switchDocMlTab = (tab) => {
 
     if (tab === 'models') window.loadDocModelsStatus();
     if (tab === 'anomalies' && !window._anomaliesLoaded) window.runLiveAnomalies();
+};
+
+// ── Document Upload & Text Extraction Helpers ────────────────────────
+async function extractDocumentTextFromFile(file) {
+    if (!file) throw new Error('No file selected.');
+    const token = localStorage.getItem('ciq_token');
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const res = await fetch('/api/ml/document/extract-text', {
+        method: 'POST',
+        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+        body: formData
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+        throw new Error(data.error || data.detail || `Failed to extract text (HTTP ${res.status})`);
+    }
+    return data;
+}
+
+function setDocMlUploadStatus(message, isError = false) {
+    const statusEl = document.getElementById('doc-ml-upload-status');
+    if (!statusEl) return;
+    statusEl.textContent = message;
+    statusEl.style.color = isError ? '#dc2626' : '#0f172a';
+}
+
+window.handleDocMlFileDrop = (event) => {
+    event.preventDefault();
+    const zone = document.getElementById('doc-ml-upload-zone');
+    if (zone) {
+        zone.style.borderColor = '#cbd5e1';
+        zone.style.background = '#f8fafc';
+    }
+    const file = event.dataTransfer?.files?.[0];
+    if (file) window.uploadDocMlFile(file);
+};
+
+window.uploadDocMlFile = async (file) => {
+    if (!file) return;
+    const uploadBtn = document.getElementById('doc-ml-upload-btn');
+    const runBtn = document.getElementById('doc-ml-run-active-btn');
+    const clearBtn = document.getElementById('doc-ml-clear-upload-btn');
+
+    if (uploadBtn) {
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = '⏳ Extracting...';
+    }
+    setDocMlUploadStatus(`Extracting text from "${file.name}"...`);
+
+    try {
+        const data = await extractDocumentTextFromFile(file);
+        window._uploadedDocMlCtx = data;
+
+        const classifyInput = document.getElementById('doc-classify-input');
+        const nerInput = document.getElementById('doc-ner-input');
+        const summarizeInput = document.getElementById('doc-summarize-input');
+        const simRefInput = document.getElementById('doc-sim-ref');
+
+        if (classifyInput) classifyInput.value = data.text;
+        if (nerInput) nerInput.value = data.text;
+        if (summarizeInput) summarizeInput.value = data.text;
+        if (simRefInput) simRefInput.value = data.text;
+
+        const sizeKb = (data.size_bytes / 1024).toFixed(1);
+        setDocMlUploadStatus(
+            `Loaded "${data.filename}" (${sizeKb} KB • ${data.page_count} page${data.page_count === 1 ? '' : 's'} • ${data.word_count} words / ${data.char_count} chars).`
+        );
+        if (runBtn) runBtn.style.display = 'inline-flex';
+        if (clearBtn) clearBtn.style.display = 'inline-flex';
+
+        if (typeof showToast === 'function') {
+            showToast(`Loaded "${data.filename}" into Document ML playgrounds.`, 'success');
+        }
+
+        // Automatically run inference if currently on a text-driven tab
+        if (['classification', 'ner', 'summarize'].includes(window._activeDocMlTab)) {
+            await window.runActiveDocMlTab();
+        }
+    } catch (err) {
+        setDocMlUploadStatus(`Upload error: ${err.message}`, true);
+        if (typeof showToast === 'function') {
+            showToast(err.message, 'error');
+        }
+    } finally {
+        if (uploadBtn) {
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = '📤 Upload Document';
+        }
+        const fileInput = document.getElementById('doc-ml-file-input');
+        if (fileInput) fileInput.value = '';
+    }
+};
+
+window.runActiveDocMlTab = async () => {
+    const tab = window._activeDocMlTab || 'classification';
+    if (tab === 'classification') return window.runLiveClassification();
+    if (tab === 'ner') return window.runLiveNer();
+    if (tab === 'rerank') return window.runLiveRerank();
+    if (tab === 'similarity') return window.runLiveSimilarity();
+    if (tab === 'anomalies') return window.runLiveAnomalies();
+    if (tab === 'summarize') return window.runLiveSummarize();
+    if (tab === 'models') return window.loadDocModelsStatus();
+};
+
+window.clearUploadedDocMlFile = () => {
+    window._uploadedDocMlCtx = null;
+    const runBtn = document.getElementById('doc-ml-run-active-btn');
+    const clearBtn = document.getElementById('doc-ml-clear-upload-btn');
+    const fileInput = document.getElementById('doc-ml-file-input');
+    if (runBtn) runBtn.style.display = 'none';
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (fileInput) fileInput.value = '';
+    const statusEl = document.getElementById('doc-ml-upload-status');
+    if (statusEl) {
+        statusEl.textContent = 'Drag & drop or browse (.pdf, .docx, .txt, .md, .csv, .json, .log) — auto-fills Classification, NER, Summarization & Similarity.';
+        statusEl.style.color = '#64748b';
+    }
+    window.loadDocSample('invoice');
+};
+
+window.uploadDocToTargetInput = async (file, targetTextareaId, inputEl) => {
+    if (!file) return;
+    const target = document.getElementById(targetTextareaId);
+    if (!target) return;
+    const prevValue = target.value;
+    target.value = `⏳ Extracting text from ${file.name}...`;
+    try {
+        const data = await extractDocumentTextFromFile(file);
+        target.value = data.text;
+        if (typeof showToast === 'function') {
+            showToast(`Loaded "${data.filename}" (${data.word_count} words).`, 'success');
+        }
+    } catch (err) {
+        target.value = prevValue;
+        if (typeof showToast === 'function') {
+            showToast(err.message, 'error');
+        }
+    } finally {
+        if (inputEl) inputEl.value = '';
+    }
+};
+
+function parseCsvAnomalyRecords(csvText) {
+    const lines = csvText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length < 2) throw new Error('CSV must include a header row and at least one invoice row.');
+    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+    return lines.slice(1).map((line, idx) => {
+        const cols = line.split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+        const row = {};
+        headers.forEach((h, i) => { row[h] = cols[i] ?? ''; });
+        return {
+            document_id: row.document_id || `csv_row_${idx + 1}`,
+            invoice_number: row.invoice_number || null,
+            contract_id: row.contract_id || null,
+            vendor_or_company: row.vendor_or_company || row.vendor || null,
+            customer_name: row.customer_name || null,
+            total_amount: row.total_amount !== '' && row.total_amount !== undefined ? Number(row.total_amount) : null,
+            currency: row.currency || 'USD',
+            invoice_date: row.invoice_date || null,
+            due_date: row.due_date || null,
+            tax_amount: row.tax_amount !== '' && row.tax_amount !== undefined ? Number(row.tax_amount) : null
+        };
+    });
+}
+
+window.uploadAnomaliesBatchFile = async (file, inputEl) => {
+    if (!file) return;
+    try {
+        const raw = await file.text();
+        let records;
+        if (file.name.toLowerCase().endsWith('.csv')) {
+            records = parseCsvAnomalyRecords(raw);
+        } else {
+            const parsed = JSON.parse(raw);
+            records = Array.isArray(parsed) ? parsed : parsed.records;
+        }
+        if (!Array.isArray(records) || records.length === 0) {
+            throw new Error('Uploaded file must contain a non-empty JSON array (or { "records": [...] }) or CSV rows.');
+        }
+        window._customAnomalyRecords = records;
+        const label = document.getElementById('doc-anomalies-batch-label');
+        const resetBtn = document.getElementById('doc-anomalies-reset-btn');
+        if (label) label.textContent = `Uploaded Batch: ${file.name} (${records.length} records):`;
+        if (resetBtn) resetBtn.style.display = 'inline-block';
+        await window.runLiveAnomalies();
+    } catch (err) {
+        if (typeof showToast === 'function') {
+            showToast(`Batch upload error: ${err.message}`, 'error');
+        }
+    } finally {
+        if (inputEl) inputEl.value = '';
+    }
+};
+
+window.resetAnomaliesBatch = async () => {
+    window._customAnomalyRecords = null;
+    const label = document.getElementById('doc-anomalies-batch-label');
+    const resetBtn = document.getElementById('doc-anomalies-reset-btn');
+    if (label) label.textContent = 'Preset Financial Invoices Batch (4 records):';
+    if (resetBtn) resetBtn.style.display = 'none';
+    await window.runLiveAnomalies();
 };
 
 // ── 1. Live Verification Suite Runner (27 Test Cases) ────────────────
@@ -4593,7 +4805,14 @@ const DOC_SAMPLES = {
     contract: `MASTER SERVICES AGREEMENT\nThis Non-Disclosure and Master Services Agreement is entered into by and between Acme Corp and Beta LLC. In witness whereof, the parties agree to terms and conditions under governing law of Delaware. Neither party shall disclose confidential information.`,
     financial: `Q3 2026 EARNINGS REPORT (FORM 10-Q)\nTotal Revenue: $48.2M (+18% YoY)\nGross Margin: 72.4%\nEBITDA: $12.1M\nOperating Cash Flow: $9.4M\nBalance sheet cash equivalents reached $115M at the close of fiscal quarter.`,
     tech: `KUBERNETES DEPLOYMENT SPECIFICATION\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: cloudobjectiq-gateway\nspec:\n  replicas: 3\n  template:\n    spec:\n      containers:\n      - name: gateway\n        image: ciqacr4781.azurecr.io/gateway:v2\n        ports: [8000, 3001]`,
-    custom_shipping: `SHIPPING MANIFEST #SH-8819\nCarrier: Maersk Line\nVessel: Ever Forward\nBill of Lading: BOL-948120\nPort of Loading: Newark, NJ\nPort of Discharge: Rotterdam, Netherlands\nGross Weight: 24,500 KG\nCustoms Clearance Status: APPROVED`
+    custom_shipping: `SHIPPING MANIFEST #SH-8819\nCarrier: Maersk Line\nVessel: Ever Forward\nBill of Lading: BOL-948120\nPort of Loading: Newark, NJ\nPort of Discharge: Rotterdam, Netherlands\nGross Weight: 24,500 KG\nCustoms Clearance Status: APPROVED`,
+    purchase_order: `PURCHASE ORDER #PO-2026-4418\nDate: November 12, 2026\nVendor: Horizon Cloud Hardware Corp\nShip To: Northstar Analytics Inc, 500 Market St, San Francisco, CA 94105\nItem 1: 12x NVMe Enterprise SSD 4TB - $9,600.00\nItem 2: 4x 100GbE Network Switch - $6,400.00\nSubtotal: $16,000.00\nTotal Order Value: $17,280.00\nAuthorized By: Elena Rostova, VP of Procurement\nDelivery Terms: FOB Destination, Net 30`,
+    custom_medical: `PATIENT DISCHARGE SUMMARY\nPatient Name: Marcus Vance\nAdmission Date: 2026-10-02\nDischarge Date: 2026-10-05\nAttending Physician: Dr. Priya Nair, MD\nDiagnosis: Acute bronchitis, resolved\nPrescribed Medication: Amoxicillin 500mg twice daily for 7 days\nFollow-up: Schedule outpatient checkup in 14 days.`
+};
+
+const DOC_CUSTOM_CATEGORIES = {
+    custom_shipping: 'Shipping Manifest, Customs Declaration, Bill of Lading',
+    custom_medical: 'Medical Record, Insurance Claim, Lab Report'
 };
 
 window.loadDocSample = (sampleKey) => {
@@ -4602,8 +4821,64 @@ window.loadDocSample = (sampleKey) => {
     if (!input) return;
     input.value = DOC_SAMPLES[sampleKey] || '';
     if (custom) {
-        custom.value = sampleKey === 'custom_shipping' ? 'Shipping Manifest, Customs Declaration, Bill of Lading' : '';
+        custom.value = DOC_CUSTOM_CATEGORIES[sampleKey] || '';
     }
+};
+
+const NER_SAMPLES = {
+    apex_invoice: `INVOICE #INV-88392\nContract No: CTR-55102\nDate: October 14, 2026\nPrepared by: Johnathan Davis\nCompany: Apex Technologies Inc\nBill To: Quantum Solutions LLC\nTotal Amount: $78,500.00\nEmail: accounts@apextech.com\nTax ID: 12-3456789`,
+    meridian_invoice: `INVOICE #INV-2026-77410\nContract Ref: CTR-99284\nDate: December 1, 2026\nAccount Manager: Sarah Jenkins\nVendor: Meridian Data Systems Inc\nCustomer: Summit Retail Group LLC\nBilling Address: 2200 Westlake Ave N, Seattle, WA 98109\nContact Email: billing@meridiandata.io\nTax ID: 84-2910456\nTotal Amount Due: $42,750.00`,
+    purchase_order: `PURCHASE ORDER #PO-2026-4418\nContract Ref: CTR-44108\nDate: November 12, 2026\nAuthorized By: Elena Rostova\nVendor: Horizon Cloud Hardware Corp\nShip To: Northstar Analytics Inc\nContact Email: procurement@northstaranalytics.com\nTax ID: 91-3348210\nTotal Order Value: $17,280.00`
+};
+
+window.loadNerSample = (sampleKey) => {
+    const input = document.getElementById('doc-ner-input');
+    if (input) input.value = NER_SAMPLES[sampleKey] || '';
+};
+
+const RERANK_SAMPLES = {
+    duckdb: 'vectorized SQL query optimizer with columnar pruning in DuckDB',
+    parquet: 'how does Parquet dictionary encoding and column pruning optimize storage?',
+    weather: 'mild foggy weather and sea breezes in San Francisco'
+};
+
+window.loadRerankSample = (sampleKey) => {
+    const input = document.getElementById('doc-rerank-query');
+    if (input) input.value = RERANK_SAMPLES[sampleKey] || '';
+};
+
+const SIMILARITY_SAMPLES = {
+    nda: {
+        ref: 'Standard non-disclosure agreement entered into by and between Acme Corp and Beta LLC on 2026-01-01 with confidentiality obligations.',
+        cand: 'Standard non-disclosure agreement entered into by and between Acme Corp and Beta LLC on 2026-01-02 with confidentiality obligations.'
+    },
+    sla: {
+        ref: 'This Service Level Agreement guarantees 99.95% monthly uptime for all production CloudObjectIQ lakehouse endpoints operated by Apex Cloud Inc for Quantum Analytics LLC starting January 1, 2026.',
+        cand: 'This Service Level Agreement guarantees 99.99% monthly uptime for all production CloudObjectIQ lakehouse endpoints operated by Apex Cloud Inc for Quantum Analytics LLC starting February 1, 2026.'
+    },
+    exact: {
+        ref: 'Master Data Processing Addendum executed by Meridian Data Systems Inc and Summit Retail Group LLC effective December 1, 2026.',
+        cand: 'Master Data Processing Addendum executed by Meridian Data Systems Inc and Summit Retail Group LLC effective December 1, 2026.'
+    }
+};
+
+window.loadSimilaritySample = (sampleKey) => {
+    const sample = SIMILARITY_SAMPLES[sampleKey];
+    if (!sample) return;
+    const refInput = document.getElementById('doc-sim-ref');
+    const candInput = document.getElementById('doc-sim-cand');
+    if (refInput) refInput.value = sample.ref;
+    if (candInput) candInput.value = sample.cand;
+};
+
+const SUMMARIZE_SAMPLES = {
+    q3_benchmark: 'CloudObjectIQ is an enterprise data lakehouse federation platform unifying AWS S3, Azure ADLS Gen2, and Apache Iceberg tables. Recent benchmarking verified a 74% reduction in cloud data scan volume and a 3.8x speedup in analytical query latency through DuckDB vectorized query execution. Total Q3 infrastructure cost savings exceeded $48,000 across analytics pipelines.',
+    q4_review: 'Q4 2026 Infrastructure & Lakehouse Review: During Q4 2026, engineering migrated 180 TB of legacy warehouse tables to Apache Iceberg on S3 and ADLS Gen2. By enabling automated partition pruning and DuckDB vectorized query execution, average analytical query latency dropped from 14.2 seconds to 2.9 seconds (a 4.9x speedup). Data scan volume decreased by 68%, saving $62,400 in monthly cloud compute and egress fees. In addition, the new Document ML Intelligence Layer processed 145,000 vendor invoices automatically, flagging 38 duplicate billings worth $194,000 before payout. Next quarter priorities include rolling out GPU-accelerated cross-encoder reranking and multi-tenant audit dashboards.'
+};
+
+window.loadSummarizeSample = (sampleKey) => {
+    const input = document.getElementById('doc-summarize-input');
+    if (input) input.value = SUMMARIZE_SAMPLES[sampleKey] || '';
 };
 
 window.runLiveClassification = async () => {
@@ -4620,13 +4895,16 @@ window.runLiveClassification = async () => {
     const custom_categories = customStr ? customStr.split(',').map(s => s.trim()).filter(Boolean) : null;
 
     try {
+        const uploadedMatches = window._uploadedDocMlCtx && window._uploadedDocMlCtx.text === text;
         const payload = {
-            document_id: 'doc_' + Date.now().toString(36),
+            document_id: uploadedMatches ? window._uploadedDocMlCtx.filename : ('doc_' + Date.now().toString(36)),
             text,
+            ...(uploadedMatches && window._uploadedDocMlCtx.chunks?.length ? { chunks: window._uploadedDocMlCtx.chunks } : {}),
             custom_categories,
             multi_label: true
         };
         const res = await apiFetch('/api/ml/document/classify', { method: 'POST', body: payload });
+        if (res && res.success === false && res.error) throw new Error(res.error);
         
         const primaryCat = res.primary_category || 'Other';
         const conf = res.confidence_score || 90.0;
@@ -4689,8 +4967,15 @@ window.runLiveNer = async () => {
     resultBox.innerHTML = '<div style="color:#64748b;">⌛ Extracting named entities via GLiNER Transformer...</div>';
 
     try {
-        const payload = { document_id: 'doc_ner_' + Date.now(), text, index_to_opensearch: false };
+        const uploadedMatches = window._uploadedDocMlCtx && window._uploadedDocMlCtx.text === text;
+        const payload = {
+            document_id: uploadedMatches ? window._uploadedDocMlCtx.filename : ('doc_ner_' + Date.now()),
+            text,
+            ...(uploadedMatches && window._uploadedDocMlCtx.chunks?.length ? { chunks: window._uploadedDocMlCtx.chunks } : {}),
+            index_to_opensearch: false
+        };
         const res = await apiFetch('/api/ml/document/extract-entities', { method: 'POST', body: payload });
+        if (res && res.success === false && res.error) throw new Error(res.error);
 
         const count = res.entity_count || 0;
         const entities = res.entities || [];
@@ -4823,15 +5108,17 @@ window.runLiveAnomalies = async () => {
     window._anomaliesLoaded = true;
     resultBox.innerHTML = '<div style="color:#64748b;">⌛ Evaluating Isolation Forest, Local Outlier Factor, and NIST MAD metrics...</div>';
 
-    const records = [
+    const defaultRecords = [
         { document_id: "inv_101", invoice_number: "INV-101", vendor_or_company: "FastFiber Ltd", total_amount: 500.0, invoice_date: "2026-05-01", due_date: "2026-05-30" },
         { document_id: "inv_101_dupe", invoice_number: "INV-101", vendor_or_company: "FastFiber Ltd", total_amount: 500.0, invoice_date: "2026-05-01", due_date: "2026-05-30" },
         { document_id: "inv_102_inverted", invoice_number: "INV-102", vendor_or_company: "CloudTech LLC", total_amount: 1200.0, invoice_date: "2026-06-15", due_date: "2026-06-01" },
         { document_id: "inv_103_outlier", invoice_number: "INV-103", vendor_or_company: "Global MegaCorp", total_amount: 10000000.0, invoice_date: "2026-06-01", due_date: "2026-06-30" }
     ];
+    const records = window._customAnomalyRecords || defaultRecords;
 
     try {
         const res = await apiFetch('/api/ml/document/anomalies', { method: 'POST', body: { records } });
+        if (res && res.success === false && res.error) throw new Error(res.error);
 
         resultBox.innerHTML = `
             <div style="margin-bottom:8px; display:flex; justify-content:space-between; font-size:0.75rem;">
@@ -4882,8 +5169,16 @@ window.runLiveSummarize = async () => {
     resultBox.innerHTML = '<div style="color:#64748b;">⌛ Generating multi-granularity document summary...</div>';
 
     try {
-        const payload = { text, summary_type: summaryType, max_length_words: 100 };
+        const uploadedMatches = window._uploadedDocMlCtx && window._uploadedDocMlCtx.text === text;
+        const payload = {
+            ...(uploadedMatches ? { document_id: window._uploadedDocMlCtx.filename } : {}),
+            ...(uploadedMatches && window._uploadedDocMlCtx.chunks?.length ? { chunks: window._uploadedDocMlCtx.chunks } : {}),
+            text,
+            summary_type: summaryType,
+            max_length_words: 100
+        };
         const res = await apiFetch('/api/ml/document/summarize', { method: 'POST', body: payload });
+        if (res && res.success === false && res.error) throw new Error(res.error);
 
         resultBox.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">

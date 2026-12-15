@@ -1183,7 +1183,7 @@ app.get('/api/ml/telemetry', authenticate, async (req, res) => {
 });
 
 // ── UNSTRUCTURED DOCUMENT ML INTELLIGENCE GATEWAY ROUTES ───
-const { forwardToMlService, runDocumentMlTestSuite } = require('./services/document_ml');
+const { forwardToMlService, forwardFileToMlService, runDocumentMlTestSuite } = require('./services/document_ml');
 
 // POST /api/ml/document/test-suite/run - Live test suite execution for Render UI
 app.post('/api/ml/document/test-suite/run', authenticate, async (req, res) => {
@@ -1242,6 +1242,57 @@ app.get('/api/ml/document/models', authenticate, async (req, res) => {
     const tenantId = req.user.tenant_id || 'default';
     const result = await forwardToMlService('/api/ml/document/models', 'GET', null, tenantId);
     res.status(result.status).json(result.data || { error: result.error });
+});
+
+app.post('/api/ml/document/extract-text', authenticate, upload.single('file'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ success: false, error: 'Please select a document file to upload.' });
+        }
+        const tenantId = req.user.tenant_id || 'default';
+        const result = await forwardFileToMlService(
+            '/api/ml/document/extract-text',
+            req.file.buffer,
+            req.file.originalname,
+            req.file.mimetype,
+            tenantId
+        );
+
+        if (result.status !== 503) {
+            const payload = result.data || { error: result.error };
+            if (!result.ok && payload.detail && !payload.error) {
+                payload.error = payload.detail;
+            }
+            return res.status(result.status).json(payload);
+        }
+
+        // Plain-text fallback if the Python ML microservice is temporarily unreachable
+        const pathMod = require('path');
+        const ext = pathMod.extname(req.file.originalname || '').toLowerCase();
+        const plainExts = new Set(['.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml', '.xml', '.html', '.htm', '']);
+        if (plainExts.has(ext) && !req.file.buffer.subarray(0, 4096).includes(0)) {
+            const text = req.file.buffer.toString('utf8').replace(/^\uFEFF/, '').trim();
+            if (!text) {
+                return res.status(400).json({ success: false, error: 'Uploaded file contains no text.' });
+            }
+            return res.json({
+                success: true,
+                tenant_id: tenantId,
+                filename: pathMod.basename(req.file.originalname || 'document.txt'),
+                extension: ext || '.txt',
+                size_bytes: req.file.size,
+                page_count: 1,
+                char_count: text.length,
+                word_count: text.split(/\s+/).filter(Boolean).length,
+                text,
+                chunks: [{ chunk_id: 'page_1', page_number: 1, text }]
+            });
+        }
+
+        return res.status(503).json({ success: false, error: result.error || 'ML Service unavailable for binary document parsing.' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
 });
 
 app.get('/api/ml/document/health', async (req, res) => {

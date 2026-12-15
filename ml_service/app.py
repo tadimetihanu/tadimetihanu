@@ -2,7 +2,7 @@ import os
 import sys
 import time
 from typing import Dict, Any, List, Optional
-from fastapi import FastAPI, HTTPException, Header, Depends, Query
+from fastapi import FastAPI, HTTPException, Header, Depends, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime, timezone
 
@@ -30,7 +30,8 @@ from ml_service.schemas.prediction import (
     SimilarityRequest, SimilarityResponse,
     AnomalyDetectionRequest, AnomalyDetectionResponse,
     DocumentSummarizeRequest, DocumentSummarizeResponse,
-    ModelEvaluateRequest, ModelEvaluateResponse, ModelLifecycleStatus
+    ModelEvaluateRequest, ModelEvaluateResponse, ModelLifecycleStatus,
+    DocumentExtractTextResponse
 )
 from ml_service.document_intelligence.classification import DocumentClassifier
 from ml_service.document_intelligence.entity_extraction import EntityExtractionEngine
@@ -38,6 +39,7 @@ from ml_service.document_intelligence.reranker import CrossEncoderReranker
 from ml_service.document_intelligence.similarity import DocumentSimilarityEngine
 from ml_service.document_intelligence.anomaly_detection import DocumentAnomalyDetector
 from ml_service.document_intelligence.summarization import DocumentSummarizer
+from ml_service.document_intelligence.extractor import extract_text_from_bytes
 from ml_service.model_registry.registry import get_model_registry
 from ml_service.model_registry.evaluation import (
     evaluate_classification, evaluate_ner, evaluate_reranking, evaluate_anomaly_detection
@@ -145,6 +147,27 @@ def document_health():
 @app.get("/api/ml/document/models", response_model=List[ModelLifecycleStatus])
 def list_document_models(_: bool = Depends(verify_api_key)):
     return registry.list_models_status()
+
+MAX_EXTRACT_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+
+@app.post("/api/ml/document/extract-text", response_model=DocumentExtractTextResponse)
+async def extract_document_text(
+    file: UploadFile = File(...),
+    x_tenant_id: Optional[str] = Header("default"),
+    _: bool = Depends(verify_api_key),
+):
+    content = await file.read()
+    if len(content) > MAX_EXTRACT_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 25 MB limit.")
+    try:
+        extracted = extract_text_from_bytes(file.filename or "document.txt", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return DocumentExtractTextResponse(
+        tenant_id=x_tenant_id or "default",
+        **extracted,
+    )
 
 # ═════════════════════════════════════════════════════════════════════
 # FEATURE 1: CLASSIFICATION
