@@ -74,6 +74,9 @@ async function runUnitChecks() {
     assert.strictEqual(parsedState.purpose, 'gmail_connect');
     assert.strictEqual(gmailScanner.parseGmailOAuthState('invalid.state.token'), null);
 
+    // NUL byte stripping for PostgreSQL UTF-8 compatibility
+    assert.strictEqual(gmailScanner.stripNullBytes('INV\u0000-100\u0000'), 'INV-100');
+
     // Structured invoice field parsing
     const fields = gmailScanner.parseStructuredInvoiceFields(
         'INVOICE #INV-2026-991\nVendor: Meridian Data Systems Inc\nBill To: Summit Retail LLC\nInvoice Date: October 14, 2026\nDue Date: November 14, 2026\nTax ID: 84-2910456\nTotal Amount Due: $42,750.00',

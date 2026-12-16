@@ -313,6 +313,11 @@ async function getGmailClient(userId, redirectUri) {
     return { gmail, connection: conn };
 }
 
+function stripNullBytes(val) {
+    if (typeof val !== 'string') return val;
+    return val.replace(/\u0000/g, '');
+}
+
 function decodeBase64Url(str) {
     if (!str) return Buffer.alloc(0);
     const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
@@ -321,7 +326,7 @@ function decodeBase64Url(str) {
 
 function htmlToPlainText(html) {
     if (!html) return '';
-    return String(html)
+    return stripNullBytes(String(html))
         .replace(/<style[\s\S]*?<\/style>/gi, ' ')
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
         .replace(/<\s*(br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
@@ -402,7 +407,13 @@ async function extractTextFromBuffer(buffer, filename, mimetype, tenantId = 'def
         tenantId
     );
     if (result.ok && result.data && result.data.text) {
-        return result.data;
+        return {
+            ...result.data,
+            text: stripNullBytes(result.data.text),
+            chunks: Array.isArray(result.data.chunks)
+                ? result.data.chunks.map(c => ({ ...c, text: stripNullBytes(c.text || '') }))
+                : []
+        };
     }
 
     const ext = path.extname(filename || '').toLowerCase();
@@ -570,6 +581,7 @@ function isInvoiceLikeText(text, subject = '', filename = '') {
 }
 
 async function upsertScannedInvoice(record) {
+    const s = (v) => stripNullBytes(v);
     const existing = await db.get('SELECT id FROM gmail_scanned_invoices WHERE id = ?', [record.id]);
     if (existing) {
         await db.run(
@@ -585,16 +597,16 @@ async function upsertScannedInvoice(record) {
                  anomaly_explanation = ?, indicators_json = ?, scanned_at = CURRENT_TIMESTAMP
              WHERE id = ?`,
             [
-                record.user_id, record.tenant_id, record.gmail_message_id, record.attachment_id,
-                record.email_subject, record.sender, record.received_at, record.source_type,
-                record.filename, record.mime_type, record.size_bytes, record.extracted_text,
-                record.primary_category, record.classification_confidence,
-                record.invoice_number, record.vendor_name, record.customer_name,
-                record.total_amount, record.currency, record.invoice_date, record.due_date, record.tax_id,
-                record.entities_json, record.summary_text,
-                record.is_anomaly ? 1 : 0, record.anomaly_severity, record.anomaly_score,
-                record.anomaly_explanation, record.indicators_json,
-                record.id
+                s(record.user_id), s(record.tenant_id), s(record.gmail_message_id), s(record.attachment_id),
+                s(record.email_subject), s(record.sender), s(record.received_at), s(record.source_type),
+                s(record.filename), s(record.mime_type), record.size_bytes, s(record.extracted_text),
+                s(record.primary_category), record.classification_confidence,
+                s(record.invoice_number), s(record.vendor_name), s(record.customer_name),
+                record.total_amount, s(record.currency), s(record.invoice_date), s(record.due_date), s(record.tax_id),
+                s(record.entities_json), s(record.summary_text),
+                record.is_anomaly ? 1 : 0, s(record.anomaly_severity), record.anomaly_score,
+                s(record.anomaly_explanation), s(record.indicators_json),
+                s(record.id)
             ]
         );
     } else {
@@ -611,15 +623,15 @@ async function upsertScannedInvoice(record) {
                 anomaly_explanation, indicators_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-                record.id, record.user_id, record.tenant_id, record.gmail_message_id, record.attachment_id,
-                record.email_subject, record.sender, record.received_at, record.source_type,
-                record.filename, record.mime_type, record.size_bytes, record.extracted_text,
-                record.primary_category, record.classification_confidence,
-                record.invoice_number, record.vendor_name, record.customer_name,
-                record.total_amount, record.currency, record.invoice_date, record.due_date, record.tax_id,
-                record.entities_json, record.summary_text,
-                record.is_anomaly ? 1 : 0, record.anomaly_severity, record.anomaly_score,
-                record.anomaly_explanation, record.indicators_json
+                s(record.id), s(record.user_id), s(record.tenant_id), s(record.gmail_message_id), s(record.attachment_id),
+                s(record.email_subject), s(record.sender), s(record.received_at), s(record.source_type),
+                s(record.filename), s(record.mime_type), record.size_bytes, s(record.extracted_text),
+                s(record.primary_category), record.classification_confidence,
+                s(record.invoice_number), s(record.vendor_name), s(record.customer_name),
+                record.total_amount, s(record.currency), s(record.invoice_date), s(record.due_date), s(record.tax_id),
+                s(record.entities_json), s(record.summary_text),
+                record.is_anomaly ? 1 : 0, s(record.anomaly_severity), record.anomaly_score,
+                s(record.anomaly_explanation), s(record.indicators_json)
             ]
         );
     }
@@ -630,7 +642,7 @@ async function runDocumentMlPipeline(candidates, { userId, tenantId = 'default',
     let skippedNonInvoices = 0;
 
     for (const cand of candidates) {
-        const text = (cand.text || '').trim();
+        const text = stripNullBytes(cand.text || '').trim();
         if (!text) continue;
 
         const docId = cand.id;
@@ -901,6 +913,10 @@ async function scanGmailInvoices({
         let extractedAnyAttachment = false;
 
         for (const att of supportedAttachments) {
+            if (att.sizeBytes && att.sizeBytes > 15 * 1024 * 1024) {
+                console.warn(`[Gmail Scanner] Skipping oversized attachment ${att.filename} (${att.sizeBytes} bytes)`);
+                continue;
+            }
             try {
                 let buf = null;
                 if (att.inlineData) {
@@ -1026,6 +1042,7 @@ module.exports = {
     saveCustomGmailCredentials,
     extractPartsFromPayload,
     htmlToPlainText,
+    stripNullBytes,
     parseStructuredInvoiceFields,
     scanGmailInvoices,
     listScannedInvoices,

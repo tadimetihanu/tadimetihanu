@@ -32,7 +32,7 @@ def _extract_pdf_pages(content: bytes) -> List[Dict[str, Any]]:
         if reader.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported without decryption.")
         for idx, page in enumerate(reader.pages, start=1):
-            page_text = (page.extract_text() or "").strip()
+            page_text = (page.extract_text() or "").replace("\x00", "").strip()
             pages.append({"chunk_id": f"page_{idx}", "page_number": idx, "text": page_text})
     except ValueError:
         raise
@@ -50,7 +50,7 @@ def _extract_pdf_pages(content: bytes) -> List[Dict[str, Any]]:
         try:
             fitz_pages: List[Dict[str, Any]] = []
             for idx, page in enumerate(doc, start=1):
-                page_text = (page.get_text() or "").strip()
+                page_text = (page.get_text() or "").replace("\x00", "").strip()
                 if page_text:
                     fitz_pages.append({"chunk_id": f"page_{idx}", "page_number": idx, "text": page_text})
             if fitz_pages:
@@ -86,7 +86,7 @@ def _extract_docx_text(content: bytes) -> str:
         if line:
             paragraphs.append(line)
 
-    text = "\n".join(paragraphs).strip()
+    text = "\n".join(paragraphs).replace("\x00", "").strip()
     if not text:
         raise ValueError("No extractable text found in DOCX file.")
     return text
@@ -126,6 +126,9 @@ def extract_text_from_bytes(filename: str, content: bytes) -> Dict[str, Any]:
         raise ValueError(
             f"Unsupported file type '{ext}'. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}"
         )
+
+    text = text.replace("\x00", "").strip()
+    chunks = [{**c, "text": (c.get("text") or "").replace("\x00", "")} for c in chunks]
 
     return {
         "success": True,
