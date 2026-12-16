@@ -1,8 +1,21 @@
 const assert = require('assert');
+const net = require('net');
 const { spawn } = require('child_process');
 const path = require('path');
 
 const gmailScanner = require('./src/services/gmail_invoice_scanner');
+
+function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.unref();
+        srv.on('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+            const { port } = srv.address();
+            srv.close(() => resolve(port));
+        });
+    });
+}
 
 function toBase64Url(str) {
     return Buffer.from(str, 'utf8')
@@ -112,21 +125,65 @@ async function runUnitChecks() {
     assert.strictEqual(inrFields.total_amount, 1499);
     assert.strictEqual(inrFields.vendor_name, 'U.S. Polo Assn');
 
+    // Category-wise classification checks (Credit Card Bills, E-Commerce, Cloud & SaaS, UPI & Payments)
+    assert.strictEqual(
+        gmailScanner.classifyInvoiceSubCategory({
+            sender: 'statements@hdfcbank.net',
+            emailSubject: 'Your HDFC Bank Credit Card Statement - Dec 2026',
+            text: 'Total Amount Due: INR 24,500.00 Minimum Amount Due: INR 1,225.00 Card Ending 4821'
+        }),
+        'Credit Card Bills'
+    );
+    assert.strictEqual(
+        gmailScanner.classifyInvoiceSubCategory({
+            sender: 'orders@uspoloassn.in',
+            emailSubject: 'Order Confirmation #USPA-9910',
+            text: 'Thank you for shopping U.S. Polo Assn apparel. Shipped to Bangalore. Total: ₹2,499.00'
+        }),
+        'E-Commerce'
+    );
+    assert.strictEqual(
+        gmailScanner.classifyInvoiceSubCategory({
+            sender: 'billing@render.com',
+            emailSubject: 'Render Invoice #RND-2026-12',
+            text: 'Web service hosting & PostgreSQL subscription billing statement. Total: $19.00'
+        }),
+        'Cloud & SaaS'
+    );
+    assert.strictEqual(
+        gmailScanner.classifyInvoiceSubCategory({
+            sender: 'noreply@phonepe.com',
+            emailSubject: 'PhonePe Payment Successful',
+            text: 'Paid to Merchant via UPI. UTR: 612345678901. Transaction ID: T261216'
+        }),
+        'UPI & Payments'
+    );
+
     console.log('   ✅ Unit tests passed.');
 }
 
 async function runEndToEndIntegration() {
     console.log('2. Starting Python ML Service & Node.js Gateway for E2E Gmail -> Document ML test...');
-    const ML_PORT = 18000;
-    const NODE_PORT = 13001;
+    const ML_PORT = await getFreePort();
+    const NODE_PORT = await getFreePort();
     const ML_URL = `http://127.0.0.1:${ML_PORT}`;
     const NODE_URL = `http://127.0.0.1:${NODE_PORT}`;
 
     const mlProc = spawn('python', ['-m', 'uvicorn', 'ml_service.app:app', '--host', '127.0.0.1', '--port', String(ML_PORT)], {
         cwd: __dirname,
-        env: { ...process.env, PYTHONUNBUFFERED: '1' },
+        env: {
+            ...process.env,
+            PYTHONUNBUFFERED: '1',
+            OPENBLAS_NUM_THREADS: '1',
+            OMP_NUM_THREADS: '1',
+            MKL_NUM_THREADS: '1'
+        },
         stdio: ['ignore', 'pipe', 'pipe']
     });
+
+    let mlLogs = '';
+    mlProc.stdout.on('data', d => { mlLogs += d.toString(); });
+    mlProc.stderr.on('data', d => { mlLogs += d.toString(); });
 
     const nodeProc = spawn('node', ['src/server.js'], {
         cwd: __dirname,
@@ -138,11 +195,14 @@ async function runEndToEndIntegration() {
         },
         stdio: ['ignore', 'pipe', 'pipe']
     });
+    let nodeLogs = '';
+    nodeProc.stdout.on('data', d => { nodeLogs += d.toString(); });
+    nodeProc.stderr.on('data', d => { nodeLogs += d.toString(); });
 
     try {
         await Promise.all([
-            waitForHealth(`${ML_URL}/api/ml/document/health`, 30000),
-            waitForHealth(`${NODE_URL}/health`, 30000)
+            waitForHealth(`${ML_URL}/api/ml/document/health`, 45000),
+            waitForHealth(`${NODE_URL}/health`, 45000)
         ]);
 
         // Verify privacy & terms routes
@@ -199,11 +259,15 @@ async function runEndToEndIntegration() {
         assert(inv102.summary_text && inv102.summary_text.length > 10, 'Expected executive summary');
         assert(Array.isArray(inv102.entities) && inv102.entities.length > 0, 'Expected extracted NER entities');
 
+        assert(Array.isArray(scanData.categoryBreakdown) && scanData.categoryBreakdown.length > 0, 'Expected categoryBreakdown in scan response');
+        assert(inv102.invoice_category && typeof inv102.invoice_category === 'string', 'Expected invoice_category on scanned invoice');
+
         // Verify persistence via GET /api/gmail/invoices
         const listRes = await fetch(`${NODE_URL}/api/gmail/invoices`, { headers: authHeaders });
         const listData = await listRes.json();
         assert.strictEqual(listData.success, true);
         assert(listData.invoices.length >= 4, 'Expected persisted invoices in DB');
+        assert(Array.isArray(listData.categoryBreakdown) && listData.categoryBreakdown.length > 0, 'Expected categoryBreakdown in list response');
 
         // Clean up test records via DELETE /api/gmail/invoices
         const delRes = await fetch(`${NODE_URL}/api/gmail/invoices`, {
@@ -228,6 +292,10 @@ async function runEndToEndIntegration() {
         assert(Array.isArray(driveFilesData.files) && driveFilesData.files.length > 0, 'Expected Drive demo files');
 
         console.log('   ✅ E2E Gmail + Google Drive -> Document ML integration test passed.');
+    } catch (e) {
+        console.error('ML Logs:', mlLogs.slice(-2000));
+        console.error('Node Logs:', nodeLogs.slice(-2000));
+        throw e;
     } finally {
         try { mlProc.kill(); } catch (_) {}
         try { nodeProc.kill(); } catch (_) {}

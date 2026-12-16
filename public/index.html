@@ -2097,11 +2097,15 @@ Tax ID: 12-3456789</textarea>
                         <div id="gmail-batch-toolbar" style="display:none; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
                             <span id="gmail-batch-subtitle" style="font-size:0.74rem; font-weight:700; color:#475569;">Extracted Gmail Invoices</span>
                             <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <button type="button" id="gmail-group-toggle-btn" class="btn btn-secondary" onclick="window.toggleGmailGroupByCategory()" style="font-size:0.72rem; padding:4px 10px; border-color:#c7d2fe; color:#4338ca; font-weight:700;">📂 Grouped by Category</button>
                                 <button type="button" class="btn btn-secondary" onclick="window.sendGmailBatchToAnomalyDetector()" style="font-size:0.72rem; padding:4px 10px; border-color:#fecaca; color:#dc2626; font-weight:700;">🚨 Open Batch in Anomaly Detector</button>
                                 <button type="button" class="btn btn-secondary" onclick="window.exportGmailInvoicesCsv()" style="font-size:0.72rem; padding:4px 10px;">⬇️ Export CSV</button>
                                 <button type="button" class="btn btn-secondary" onclick="window.clearGmailInvoices()" style="font-size:0.72rem; padding:4px 10px;">🗑️ Clear History</button>
                             </div>
                         </div>
+
+                        <!-- Category-Wise Filter Pills & Subtotals -->
+                        <div id="gmail-category-pills" style="display:none; gap:8px; flex-wrap:wrap; margin-bottom:10px;"></div>
 
                         <!-- Scanned Invoices Results Table -->
                         <div id="gmail-invoices-results" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; max-height:280px; overflow-y:auto;">

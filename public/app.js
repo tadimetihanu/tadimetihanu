@@ -4575,6 +4575,9 @@ window._activeDocMlTab = 'classification';
 window._uploadedDocMlCtx = null;
 window._customAnomalyRecords = null;
 window._gmailScannedInvoices = [];
+window._gmailSummaryMeta = null;
+window._gmailActiveCategory = 'ALL';
+window._gmailGroupByCategory = true;
 window._gdriveCurrentFolderId = 'root';
 window._gdriveCurrentFolderName = 'All / Root';
 window._gdriveListedFiles = [];
@@ -5483,6 +5486,8 @@ window.runGmailInvoiceScan = async (useDemo = false) => {
 
         const invoices = res.invoices || [];
         window._gmailScannedInvoices = invoices;
+        window._gmailSummaryMeta = res;
+        window._gmailActiveCategory = 'ALL';
         renderGmailInvoicesTable(invoices, res);
 
         if (typeof showToast === 'function') {
@@ -5499,16 +5504,109 @@ window.runGmailInvoiceScan = async (useDemo = false) => {
     }
 };
 
+const GMAIL_CATEGORY_STYLES = {
+    'Credit Card Bills': { icon: '💳', bg: '#fef3c7', text: '#92400e', border: '#fde68a' },
+    'E-Commerce': { icon: '🛒', bg: '#fce7f3', text: '#9d174d', border: '#fbcfe8' },
+    'Cloud & SaaS': { icon: '☁️', bg: '#e0e7ff', text: '#3730a3', border: '#c7d2fe' },
+    'UPI & Payments': { icon: '💸', bg: '#ccfbf1', text: '#115e59', border: '#99f6e4' },
+    'Utilities & Telecom': { icon: '⚡', bg: '#fef9c3', text: '#854d0e', border: '#fef08a' },
+    'Travel & Food': { icon: '✈️', bg: '#e0f2fe', text: '#075985', border: '#bae6fd' },
+    'Business & Tax Invoices': { icon: '🧾', bg: '#f1f5f9', text: '#334155', border: '#cbd5e1' }
+};
+
+function getGmailCategoryMeta(cat) {
+    return GMAIL_CATEGORY_STYLES[cat] || { icon: '🧾', bg: '#f1f5f9', text: '#334155', border: '#cbd5e1' };
+}
+
+window.filterGmailByCategory = (category) => {
+    window._gmailActiveCategory = category || 'ALL';
+    renderGmailInvoicesTable(window._gmailScannedInvoices || [], window._gmailSummaryMeta);
+};
+
+window.toggleGmailGroupByCategory = () => {
+    window._gmailGroupByCategory = !window._gmailGroupByCategory;
+    renderGmailInvoicesTable(window._gmailScannedInvoices || [], window._gmailSummaryMeta);
+};
+
+function renderGmailInvoiceRowsHtml(items) {
+    return items.map(inv => {
+        const sev = inv.anomaly_severity || 'NORMAL';
+        const sevBg = sev === 'CRITICAL' ? '#fee2e2' : (sev === 'HIGH' ? '#ffedd5' : (sev === 'MEDIUM' ? '#fef9c3' : '#dcfce7'));
+        const sevColor = sev === 'CRITICAL' ? '#991b1b' : (sev === 'HIGH' ? '#9a3412' : (sev === 'MEDIUM' ? '#854d0e' : '#166534'));
+        const cat = inv.invoice_category || 'Business & Tax Invoices';
+        const catMeta = getGmailCategoryMeta(cat);
+        const amtStr = inv.total_amount !== null && inv.total_amount !== undefined
+            ? `${escapeGmailHtml(inv.currency || 'USD')} ${Number(inv.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : '—';
+        return `
+            <tr style="border-bottom:1px solid #f1f5f9;">
+                <td style="padding:8px 10px; max-width:210px;">
+                    <div style="font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeGmailHtml(inv.email_subject)}">${escapeGmailHtml(inv.email_subject)}</div>
+                    <div style="font-size:0.66rem; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${inv.source_type === 'attachment' ? '📎' : '✉️'} ${escapeGmailHtml(inv.filename)} • ${escapeGmailHtml(inv.sender)}</div>
+                </td>
+                <td style="padding:8px 10px;">
+                    <span style="background:${catMeta.bg}; color:${catMeta.text}; border:1px solid ${catMeta.border}; padding:2px 7px; border-radius:6px; font-weight:700; font-size:0.66rem; white-space:nowrap;">${catMeta.icon} ${escapeGmailHtml(cat)}</span>
+                </td>
+                <td style="padding:8px 10px; font-family:monospace; font-weight:700; color:#312e81;">${escapeGmailHtml(inv.invoice_number || '—')}</td>
+                <td style="padding:8px 10px; color:#334155;">${escapeGmailHtml(inv.vendor_name || '—')}</td>
+                <td style="padding:8px 10px; font-size:0.68rem; color:#475569;">
+                    <div>Inv: ${escapeGmailHtml(inv.invoice_date || '—')}</div>
+                    <div>Due: ${escapeGmailHtml(inv.due_date || '—')}</div>
+                </td>
+                <td style="padding:8px 10px; text-align:right; font-weight:700; font-family:monospace; color:#0f172a;">${amtStr}</td>
+                <td style="padding:8px 10px;">
+                    <span style="background:${sevBg}; color:${sevColor}; padding:2px 7px; border-radius:10px; font-weight:800; font-size:0.66rem;">${escapeGmailHtml(sev)}</span>
+                </td>
+                <td style="padding:8px 10px; text-align:right; white-space:nowrap;">
+                    <button type="button" class="btn btn-secondary" onclick="window.inspectGmailInvoice('${escapeGmailHtml(inv.id)}')" style="font-size:0.68rem; padding:3px 7px;">🔍 Details</button>
+                    <button type="button" class="btn btn-secondary" onclick="window.loadGmailInvoiceInDocMl('${escapeGmailHtml(inv.id)}')" style="font-size:0.68rem; padding:3px 7px; border-color:#c7d2fe; color:#4338ca;">🧠 Doc ML</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function renderGmailTableShell(rowsHtml) {
+    return `
+        <table style="width:100%; border-collapse:collapse; font-size:0.73rem; text-align:left; background:#ffffff; border-radius:6px; overflow:hidden;">
+            <thead style="background:#f1f5f9; color:#475569; font-size:0.66rem; text-transform:uppercase;">
+                <tr>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Source / Subject</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Category</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Invoice / Order #</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Vendor</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Dates</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Amount</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Anomaly</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>
+    `;
+}
+
 function renderGmailInvoicesTable(invoices, summaryMeta = null) {
     const kpis = document.getElementById('gmail-scan-kpis');
     const toolbar = document.getElementById('gmail-batch-toolbar');
+    const pillsEl = document.getElementById('gmail-category-pills');
+    const groupBtn = document.getElementById('gmail-group-toggle-btn');
     const resultsBox = document.getElementById('gmail-invoices-results');
     const inspector = document.getElementById('gmail-invoice-inspector');
     if (inspector) inspector.style.display = 'none';
 
     const list = Array.isArray(invoices) ? invoices : [];
-    const totalBilled = summaryMeta?.totalBilledUsd ?? list.reduce((s, i) => s + (Number(i.total_amount) || 0), 0);
-    const anomalies = summaryMeta?.anomalousCount ?? list.filter(i => i.is_anomaly).length;
+    const activeCat = window._gmailActiveCategory || 'ALL';
+    const filteredList = activeCat === 'ALL'
+        ? list
+        : list.filter(i => (i.invoice_category || 'Business & Tax Invoices') === activeCat);
+
+    const totalBilled = (activeCat === 'ALL' && summaryMeta?.totalBilledUsd !== undefined)
+        ? summaryMeta.totalBilledUsd
+        : filteredList.reduce((s, i) => s + (Number(i.total_amount) || 0), 0);
+    const anomalies = (activeCat === 'ALL' && summaryMeta?.anomalousCount !== undefined)
+        ? summaryMeta.anomalousCount
+        : filteredList.filter(i => i.is_anomaly).length;
     const emailsCount = summaryMeta?.emailsScanned ?? list.length;
 
     if (kpis) {
@@ -5518,9 +5616,9 @@ function renderGmailInvoicesTable(invoices, summaryMeta = null) {
         const elTotal = document.getElementById('gmail-kpi-total');
         const elAnom = document.getElementById('gmail-kpi-anomalies');
         if (elEmails) elEmails.textContent = String(emailsCount);
-        if (elInv) elInv.textContent = String(list.length);
+        if (elInv) elInv.textContent = String(filteredList.length);
         if (elTotal) {
-            const currencies = new Set(list.filter(i => i.total_amount !== null && i.total_amount !== undefined).map(i => i.currency || 'USD'));
+            const currencies = new Set(filteredList.filter(i => i.total_amount !== null && i.total_amount !== undefined).map(i => i.currency || 'USD'));
             const sym = currencies.size === 1 && currencies.has('INR') ? '₹' : (currencies.size <= 1 ? '$' : '');
             const suffix = currencies.size > 1 ? ' (Mixed)' : '';
             elTotal.textContent = sym + Number(totalBilled || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + suffix;
@@ -5537,66 +5635,77 @@ function renderGmailInvoicesTable(invoices, summaryMeta = null) {
         }
     }
 
+    if (groupBtn) {
+        groupBtn.textContent = window._gmailGroupByCategory ? '📂 Grouped by Category' : '📋 Flat Table';
+    }
+
+    // Build category-wise pills with counts & subtotals
+    const catMap = new Map();
+    for (const inv of list) {
+        const c = inv.invoice_category || 'Business & Tax Invoices';
+        if (!catMap.has(c)) catMap.set(c, { category: c, items: [], total: 0, currencies: new Set() });
+        const entry = catMap.get(c);
+        entry.items.push(inv);
+        if (inv.total_amount !== null && inv.total_amount !== undefined) {
+            entry.total += Number(inv.total_amount) || 0;
+            entry.currencies.add(inv.currency || 'USD');
+        }
+    }
+    const categoryGroups = Array.from(catMap.values()).sort((a, b) => b.items.length - a.items.length);
+
+    if (pillsEl) {
+        if (list.length > 0) {
+            pillsEl.style.display = 'flex';
+            const allActive = activeCat === 'ALL';
+            pillsEl.innerHTML = `
+                <button type="button" onclick="window.filterGmailByCategory('ALL')" style="padding:4px 10px; border-radius:16px; font-size:0.71rem; font-weight:700; cursor:pointer; border:1px solid ${allActive ? '#4338ca' : '#cbd5e1'}; background:${allActive ? '#4338ca' : '#ffffff'}; color:${allActive ? '#ffffff' : '#334155'};">
+                    All (${list.length})
+                </button>
+                ${categoryGroups.map(g => {
+                    const m = getGmailCategoryMeta(g.category);
+                    const isAct = activeCat === g.category;
+                    const sym = g.currencies.size === 1 && g.currencies.has('INR') ? '₹' : (g.currencies.size === 1 && g.currencies.has('USD') ? '$' : '');
+                    const amtLabel = g.total > 0 ? ` • ${sym}${g.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : '';
+                    return `
+                        <button type="button" onclick="window.filterGmailByCategory('${escapeGmailHtml(g.category)}')" style="padding:4px 10px; border-radius:16px; font-size:0.71rem; font-weight:700; cursor:pointer; border:1px solid ${isAct ? '#4338ca' : m.border}; background:${isAct ? '#4338ca' : m.bg}; color:${isAct ? '#ffffff' : m.text};">
+                            ${m.icon} ${escapeGmailHtml(g.category)} (${g.items.length}${escapeGmailHtml(amtLabel)})
+                        </button>
+                    `;
+                }).join('')}
+            `;
+        } else {
+            pillsEl.style.display = 'none';
+            pillsEl.innerHTML = '';
+        }
+    }
+
     if (!resultsBox) return;
-    if (list.length === 0) {
+    if (filteredList.length === 0) {
         const skippedMsg = summaryMeta?.skippedNonInvoices
             ? ` (${summaryMeta.emailsScanned} emails matched Gmail search, ${summaryMeta.skippedNonInvoices} filtered out by ML Invoice filter — uncheck "ML-filter Invoices only" to view all.)`
             : '';
-        resultsBox.innerHTML = `<div style="font-size:0.78rem; color:#64748b;">No invoice documents found for the current query.${escapeGmailHtml(skippedMsg)}</div>`;
+        resultsBox.innerHTML = `<div style="font-size:0.78rem; color:#64748b;">No invoice documents found for the current filter.${escapeGmailHtml(skippedMsg)}</div>`;
         return;
     }
 
-    resultsBox.innerHTML = `
-        <table style="width:100%; border-collapse:collapse; font-size:0.73rem; text-align:left; background:#ffffff; border-radius:6px; overflow:hidden;">
-            <thead style="background:#f1f5f9; color:#475569; font-size:0.66rem; text-transform:uppercase;">
-                <tr>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Source / Subject</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Invoice #</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Vendor</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Dates</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Amount</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">ML Category</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Anomaly</th>
-                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                ${list.map(inv => {
-                    const sev = inv.anomaly_severity || 'NORMAL';
-                    const sevBg = sev === 'CRITICAL' ? '#fee2e2' : (sev === 'HIGH' ? '#ffedd5' : (sev === 'MEDIUM' ? '#fef9c3' : '#dcfce7'));
-                    const sevColor = sev === 'CRITICAL' ? '#991b1b' : (sev === 'HIGH' ? '#9a3412' : (sev === 'MEDIUM' ? '#854d0e' : '#166534'));
-                    const amtStr = inv.total_amount !== null && inv.total_amount !== undefined
-                        ? `${escapeGmailHtml(inv.currency || 'USD')} ${Number(inv.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                        : '—';
-                    return `
-                        <tr style="border-bottom:1px solid #f1f5f9;">
-                            <td style="padding:8px 10px; max-width:210px;">
-                                <div style="font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeGmailHtml(inv.email_subject)}">${escapeGmailHtml(inv.email_subject)}</div>
-                                <div style="font-size:0.66rem; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${inv.source_type === 'attachment' ? '📎' : '✉️'} ${escapeGmailHtml(inv.filename)} • ${escapeGmailHtml(inv.sender)}</div>
-                            </td>
-                            <td style="padding:8px 10px; font-family:monospace; font-weight:700; color:#312e81;">${escapeGmailHtml(inv.invoice_number || '—')}</td>
-                            <td style="padding:8px 10px; color:#334155;">${escapeGmailHtml(inv.vendor_name || '—')}</td>
-                            <td style="padding:8px 10px; font-size:0.68rem; color:#475569;">
-                                <div>Inv: ${escapeGmailHtml(inv.invoice_date || '—')}</div>
-                                <div>Due: ${escapeGmailHtml(inv.due_date || '—')}</div>
-                            </td>
-                            <td style="padding:8px 10px; text-align:right; font-weight:700; font-family:monospace; color:#0f172a;">${amtStr}</td>
-                            <td style="padding:8px 10px;">
-                                <span style="background:#e0e7ff; color:#3730a3; padding:2px 6px; border-radius:4px; font-weight:700; font-size:0.66rem;">${escapeGmailHtml(inv.primary_category || 'Invoices')} (${Math.round(inv.classification_confidence || 0)}%)</span>
-                            </td>
-                            <td style="padding:8px 10px;">
-                                <span style="background:${sevBg}; color:${sevColor}; padding:2px 7px; border-radius:10px; font-weight:800; font-size:0.66rem;">${escapeGmailHtml(sev)}</span>
-                            </td>
-                            <td style="padding:8px 10px; text-align:right; white-space:nowrap;">
-                                <button type="button" class="btn btn-secondary" onclick="window.inspectGmailInvoice('${escapeGmailHtml(inv.id)}')" style="font-size:0.68rem; padding:3px 7px;">🔍 Details</button>
-                                <button type="button" class="btn btn-secondary" onclick="window.loadGmailInvoiceInDocMl('${escapeGmailHtml(inv.id)}')" style="font-size:0.68rem; padding:3px 7px; border-color:#c7d2fe; color:#4338ca;">🧠 Doc ML</button>
-                            </td>
-                        </tr>
-                    `;
-                }).join('')}
-            </tbody>
-        </table>
-    `;
+    if (window._gmailGroupByCategory && activeCat === 'ALL') {
+        resultsBox.innerHTML = categoryGroups.map(g => {
+            const m = getGmailCategoryMeta(g.category);
+            const sym = g.currencies.size === 1 && g.currencies.has('INR') ? '₹' : (g.currencies.size === 1 && g.currencies.has('USD') ? '$' : '');
+            const totalBadge = g.total > 0 ? ` • Total: ${sym}${g.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '';
+            return `
+                <div style="margin-bottom:12px; border:1px solid ${m.border}; border-radius:8px; overflow:hidden; background:#ffffff;">
+                    <div style="background:${m.bg}; color:${m.text}; padding:7px 12px; display:flex; justify-content:space-between; align-items:center; font-size:0.75rem; font-weight:800;">
+                        <span>${m.icon} ${escapeGmailHtml(g.category)} (${g.items.length})</span>
+                        <span style="font-family:monospace;">${escapeGmailHtml(totalBadge.replace(/^ • /, ''))}</span>
+                    </div>
+                    ${renderGmailTableShell(renderGmailInvoiceRowsHtml(g.items))}
+                </div>
+            `;
+        }).join('');
+    } else {
+        resultsBox.innerHTML = renderGmailTableShell(renderGmailInvoiceRowsHtml(filteredList));
+    }
 }
 
 window.inspectGmailInvoice = (id) => {
@@ -5712,7 +5821,7 @@ window.sendGmailBatchToAnomalyDetector = async () => {
 window.exportGmailInvoicesCsv = () => {
     const list = window._gmailScannedInvoices || [];
     if (!list.length) return;
-    const headers = ['id', 'email_subject', 'sender', 'received_at', 'filename', 'invoice_number', 'vendor_name', 'customer_name', 'total_amount', 'currency', 'invoice_date', 'due_date', 'tax_id', 'primary_category', 'classification_confidence', 'anomaly_severity', 'anomaly_score'];
+    const headers = ['id', 'invoice_category', 'email_subject', 'sender', 'received_at', 'filename', 'invoice_number', 'vendor_name', 'customer_name', 'total_amount', 'currency', 'invoice_date', 'due_date', 'tax_id', 'primary_category', 'classification_confidence', 'anomaly_severity', 'anomaly_score'];
     const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [headers.join(',')].concat(list.map(inv => headers.map(h => escapeCsv(inv[h])).join(',')));
     const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -5728,6 +5837,9 @@ window.clearGmailInvoices = async () => {
     try {
         await apiFetch('/api/gmail/invoices', { method: 'DELETE' });
         window._gmailScannedInvoices = [];
+window._gmailSummaryMeta = null;
+window._gmailActiveCategory = 'ALL';
+window._gmailGroupByCategory = true;
         renderGmailInvoicesTable([]);
         if (typeof showToast === 'function') showToast('Cleared scanned Gmail invoice history.', 'info');
     } catch (err) {

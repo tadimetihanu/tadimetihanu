@@ -585,6 +585,103 @@ function isInvoiceLikeText(text, subject = '', filename = '') {
     return /\b(invoice|tax invoice|amount due|total due|amount paid|total paid|bill to|remit to|subtotal|payment terms|inv-\d+|receipt|payment confirmation|payment successful|order confirmation|billing statement|paid to|transaction id|utr|cgst|sgst|igst|gstin)\b/.test(combined) || /₹\s*[\d,]+/.test(combined);
 }
 
+const INVOICE_CATEGORY_RULES = [
+    {
+        category: 'Credit Card Bills',
+        senderPatterns: [/hdfcbank|icicibank|sbicard|axisbank|americanexpress|amex|kotak|indusind|citibank|hsbc|standardchartered|rblbank|yesbank|onecard|cred\.club/i],
+        textPatterns: [/\bcredit\s*card\b/i, /\bcard\s*statement\b/i, /\bminimum\s*amount\s*due\b/i, /\btotal\s*amount\s*due\b/i, /\bcredit\s*limit\b/i, /\bcard\s*ending\b/i, /\bstatement\s*date\b/i, /\breward\s*points\b/i]
+    },
+    {
+        category: 'E-Commerce',
+        senderPatterns: [/uspolo|uspoloassn|amazon|flipkart|myntra|ajio|nykaa|meesho|tatacliq|shopify|reliancedigital|croma|apple\.com|nike|adidas|puma|zara|hm\.com|decathlon/i],
+        textPatterns: [/\border\s*confirmation\b/i, /\border\s*placed\b/i, /\bshipped\b/i, /\bdispatched\b/i, /\bdelivery\s*address\b/i, /\btracking\s*(?:id|number)\b/i, /\bitem\s*subtotal\b/i, /\bu\.?s\.?\s*polo\b/i, /\bapparel\b/i, /\bfootwear\b/i]
+    },
+    {
+        category: 'Cloud & SaaS',
+        senderPatterns: [/render\.com|microsoft|azure|amazonaws|aws|googlecloud|cloud\.google|cloudflare|github|vercel|openai|anthropic|heroku|digitalocean|netlify|mongodb|snowflake|datadog|atlassian|slack|zoom|figma|notion/i],
+        textPatterns: [/\brender\b/i, /\bmicrosoft\b/i, /\bazure\b/i, /\baws\b/i, /\bcloud\s*object/i, /\bsubscription\b/i, /\bbilling\s*statement\b/i, /\bcompute\b/i, /\bhosting\b/i, /\bapi\s*usage\b/i, /\bworkspace\b/i, /\blicense\b/i]
+    },
+    {
+        category: 'UPI & Payments',
+        senderPatterns: [/phonepe|googlepay|paytm|razorpay|cashfree|stripe|paypal|bhim|cred/i],
+        textPatterns: [/\bphonepe\b/i, /\bgoogle\s*pay\b/i, /\bpaytm\b/i, /\bupi\b/i, /\butr\b/i, /\bpaid\s*to\b/i, /\bpayment\s*successful\b/i, /\btransaction\s*id\b/i, /\bvpa\b/i]
+    },
+    {
+        category: 'Utilities & Telecom',
+        senderPatterns: [/airtel|jio|vodafone|myvi|bsnl|actcorp|bescom|tatapower|adanielectricity|mahadiscom|indane|bharatgas/i],
+        textPatterns: [/\bbroadband\b/i, /\bpostpaid\b/i, /\bprepaid\b/i, /\brecharge\b/i, /\belectricity\b/i, /\bwater\s*bill\b/i, /\bgas\s*bill\b/i, /\binternet\s*bill\b/i, /\bmobile\s*bill\b/i, /\bfiber\b/i]
+    },
+    {
+        category: 'Travel & Food',
+        senderPatterns: [/uber|olacabs|rapido|swiggy|zomato|irctc|indigo|goindigo|airindia|makemytrip|goibibo|booking\.com|airbnb|agoda/i],
+        textPatterns: [/\btrip\s*receipt\b/i, /\bflight\b/i, /\bboarding\b/i, /\bpnr\b/i, /\bhotel\b/i, /\bfood\s*order\b/i, /\bdelivery\s*fee\b/i, /\bride\b/i]
+    }
+];
+
+function classifyInvoiceSubCategory({ text = '', emailSubject = '', sender = '', filename = '', vendorName = '' }) {
+    const senderAndMeta = `${sender}\n${emailSubject}\n${filename}\n${vendorName}`;
+    const fullText = `${senderAndMeta}\n${text}`;
+
+    let bestCategory = 'Business & Tax Invoices';
+    let bestScore = 0;
+
+    for (const rule of INVOICE_CATEGORY_RULES) {
+        let score = 0;
+        for (const sp of rule.senderPatterns) {
+            if (sp.test(senderAndMeta)) score += 5;
+        }
+        for (const tp of rule.textPatterns) {
+            const matches = fullText.match(new RegExp(tp.source, 'gi'));
+            if (matches) score += Math.min(matches.length, 3) * 2;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestCategory = rule.category;
+        }
+    }
+
+    return bestScore >= 2 ? bestCategory : 'Business & Tax Invoices';
+}
+
+function buildCategoryBreakdown(invoices = []) {
+    const groups = new Map();
+    for (const inv of invoices) {
+        const cat = inv.invoice_category || classifyInvoiceSubCategory({
+            text: inv.extracted_text || '',
+            emailSubject: inv.email_subject || '',
+            sender: inv.sender || '',
+            filename: inv.filename || '',
+            vendorName: inv.vendor_name || ''
+        });
+        if (!groups.has(cat)) {
+            groups.set(cat, {
+                category: cat,
+                count: 0,
+                totalAmount: 0,
+                currencies: new Set(),
+                anomalyCount: 0
+            });
+        }
+        const g = groups.get(cat);
+        g.count += 1;
+        if (inv.total_amount !== null && inv.total_amount !== undefined) {
+            g.totalAmount += Number(inv.total_amount) || 0;
+            g.currencies.add(inv.currency || 'USD');
+        }
+        if (inv.is_anomaly) g.anomalyCount += 1;
+    }
+
+    return Array.from(groups.values())
+        .map(g => ({
+            category: g.category,
+            count: g.count,
+            totalAmount: Number(g.totalAmount.toFixed(2)),
+            currencies: Array.from(g.currencies),
+            anomalyCount: g.anomalyCount
+        }))
+        .sort((a, b) => b.count - a.count || b.totalAmount - a.totalAmount);
+}
+
 async function upsertScannedInvoice(record) {
     const s = (v) => stripNullBytes(v);
     const existing = await db.get('SELECT id FROM gmail_scanned_invoices WHERE id = ?', [record.id]);
@@ -594,7 +691,7 @@ async function upsertScannedInvoice(record) {
              SET user_id = ?, tenant_id = ?, gmail_message_id = ?, attachment_id = ?,
                  email_subject = ?, sender = ?, received_at = ?, source_type = ?,
                  filename = ?, mime_type = ?, size_bytes = ?, extracted_text = ?,
-                 primary_category = ?, classification_confidence = ?,
+                 primary_category = ?, invoice_category = ?, classification_confidence = ?,
                  invoice_number = ?, vendor_name = ?, customer_name = ?,
                  total_amount = ?, currency = ?, invoice_date = ?, due_date = ?, tax_id = ?,
                  entities_json = ?, summary_text = ?,
@@ -605,7 +702,7 @@ async function upsertScannedInvoice(record) {
                 s(record.user_id), s(record.tenant_id), s(record.gmail_message_id), s(record.attachment_id),
                 s(record.email_subject), s(record.sender), s(record.received_at), s(record.source_type),
                 s(record.filename), s(record.mime_type), record.size_bytes, s(record.extracted_text),
-                s(record.primary_category), record.classification_confidence,
+                s(record.primary_category), s(record.invoice_category), record.classification_confidence,
                 s(record.invoice_number), s(record.vendor_name), s(record.customer_name),
                 record.total_amount, s(record.currency), s(record.invoice_date), s(record.due_date), s(record.tax_id),
                 s(record.entities_json), s(record.summary_text),
@@ -620,18 +717,18 @@ async function upsertScannedInvoice(record) {
                 id, user_id, tenant_id, gmail_message_id, attachment_id,
                 email_subject, sender, received_at, source_type,
                 filename, mime_type, size_bytes, extracted_text,
-                primary_category, classification_confidence,
+                primary_category, invoice_category, classification_confidence,
                 invoice_number, vendor_name, customer_name,
                 total_amount, currency, invoice_date, due_date, tax_id,
                 entities_json, summary_text,
                 is_anomaly, anomaly_severity, anomaly_score,
                 anomaly_explanation, indicators_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 s(record.id), s(record.user_id), s(record.tenant_id), s(record.gmail_message_id), s(record.attachment_id),
                 s(record.email_subject), s(record.sender), s(record.received_at), s(record.source_type),
                 s(record.filename), s(record.mime_type), record.size_bytes, s(record.extracted_text),
-                s(record.primary_category), record.classification_confidence,
+                s(record.primary_category), s(record.invoice_category), record.classification_confidence,
                 s(record.invoice_number), s(record.vendor_name), s(record.customer_name),
                 record.total_amount, s(record.currency), s(record.invoice_date), s(record.due_date), s(record.tax_id),
                 s(record.entities_json), s(record.summary_text),
@@ -695,6 +792,13 @@ async function processSingleCandidateWithMl(cand, { userId, tenantId, onlyInvoic
         sender: cand.sender,
         subject: cand.emailSubject
     });
+    const invoiceCategory = classifyInvoiceSubCategory({
+        text,
+        emailSubject: cand.emailSubject || '',
+        sender: cand.sender || '',
+        filename: cand.filename || '',
+        vendorName: fields.vendor_name || ''
+    });
 
     return {
         skipped: false,
@@ -713,6 +817,7 @@ async function processSingleCandidateWithMl(cand, { userId, tenantId, onlyInvoic
             size_bytes: cand.sizeBytes || Buffer.byteLength(text, 'utf8'),
             extracted_text: text,
             primary_category: primaryCat,
+            invoice_category: invoiceCategory,
             classification_confidence: confScore,
             invoice_number: fields.invoice_number,
             vendor_name: fields.vendor_name,
@@ -882,6 +987,7 @@ async function scanGmailInvoices({
 
         const totalBilledUsd = invoices.reduce((sum, i) => sum + (Number(i.total_amount) || 0), 0);
         const anomalousCount = invoices.filter(i => i.is_anomaly).length;
+        const categoryBreakdown = buildCategoryBreakdown(invoices);
 
         return {
             success: true,
@@ -894,6 +1000,7 @@ async function scanGmailInvoices({
             skippedNonInvoices,
             anomalousCount,
             totalBilledUsd: Number(totalBilledUsd.toFixed(2)),
+            categoryBreakdown,
             invoices
         };
     }
@@ -1021,6 +1128,7 @@ async function scanGmailInvoices({
 
     const totalBilledUsd = invoices.reduce((sum, i) => sum + (Number(i.total_amount) || 0), 0);
     const anomalousCount = invoices.filter(i => i.is_anomaly).length;
+    const categoryBreakdown = buildCategoryBreakdown(invoices);
 
     return {
         success: true,
@@ -1034,6 +1142,7 @@ async function scanGmailInvoices({
         skippedNonInvoices,
         anomalousCount,
         totalBilledUsd: Number(totalBilledUsd.toFixed(2)),
+        categoryBreakdown,
         invoices
     };
 }
@@ -1044,8 +1153,16 @@ function hydrateInvoiceRow(row) {
     let indicators = [];
     try { entities = row.entities_json ? JSON.parse(row.entities_json) : []; } catch (_) {}
     try { indicators = row.indicators_json ? JSON.parse(row.indicators_json) : []; } catch (_) {}
+    const invoiceCategory = row.invoice_category || classifyInvoiceSubCategory({
+        text: row.extracted_text || '',
+        emailSubject: row.email_subject || '',
+        sender: row.sender || '',
+        filename: row.filename || '',
+        vendorName: row.vendor_name || ''
+    });
     return {
         ...row,
+        invoice_category: invoiceCategory,
         is_anomaly: Boolean(Number(row.is_anomaly)),
         total_amount: row.total_amount !== null && row.total_amount !== undefined ? Number(row.total_amount) : null,
         classification_confidence: Number(row.classification_confidence || 0),
@@ -1087,6 +1204,8 @@ module.exports = {
     extractTextFromBuffer,
     analyzeDocumentsWithMl,
     parseStructuredInvoiceFields,
+    classifyInvoiceSubCategory,
+    buildCategoryBreakdown,
     scanGmailInvoices,
     listScannedInvoices,
     clearScannedInvoices

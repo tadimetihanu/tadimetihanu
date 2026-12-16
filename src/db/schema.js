@@ -339,6 +339,7 @@ CREATE TABLE IF NOT EXISTS gmail_scanned_invoices (
     size_bytes INTEGER DEFAULT 0,
     extracted_text TEXT,
     primary_category TEXT,
+    invoice_category TEXT,
     classification_confidence REAL DEFAULT 0.0,
     invoice_number TEXT,
     vendor_name TEXT,
@@ -700,6 +701,7 @@ CREATE TABLE IF NOT EXISTS gmail_scanned_invoices (
     size_bytes BIGINT DEFAULT 0,
     extracted_text TEXT,
     primary_category TEXT,
+    invoice_category TEXT,
     classification_confidence NUMERIC(5, 2) DEFAULT 0.0,
     invoice_number TEXT,
     vendor_name TEXT,
@@ -774,7 +776,8 @@ const POSTGRES_MIGRATIONS = [
     `ALTER TABLE gmail_scanned_invoices ALTER COLUMN invoice_number TYPE TEXT`,
     `ALTER TABLE gmail_scanned_invoices ALTER COLUMN invoice_date TYPE TEXT`,
     `ALTER TABLE gmail_scanned_invoices ALTER COLUMN due_date TYPE TEXT`,
-    `ALTER TABLE gmail_scanned_invoices ALTER COLUMN tax_id TYPE TEXT`
+    `ALTER TABLE gmail_scanned_invoices ALTER COLUMN tax_id TYPE TEXT`,
+    `ALTER TABLE gmail_scanned_invoices ADD COLUMN IF NOT EXISTS invoice_category TEXT`
 ];
 
 const DEFAULT_TARGETS = [

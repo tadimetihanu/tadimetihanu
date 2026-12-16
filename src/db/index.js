@@ -386,7 +386,8 @@ async function ensureSqliteMigrations() {
         ['ml_model_registry', 'status', "TEXT DEFAULT 'ready'"],
         ['users', 'tenant_id', "TEXT DEFAULT 'default'"],
         ['query_history', 'tenant_id', "TEXT DEFAULT 'default'"],
-        ['query_logs', 'tenant_id', "TEXT DEFAULT 'default'"]
+        ['query_logs', 'tenant_id', "TEXT DEFAULT 'default'"],
+        ['gmail_scanned_invoices', 'invoice_category', 'TEXT']
     ];
     for (const [table, col, colType] of migrations) {
         try {

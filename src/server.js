@@ -1473,7 +1473,8 @@ app.post('/api/gmail/scan-invoices', authenticate, async (req, res) => {
 app.get('/api/gmail/invoices', authenticate, async (req, res) => {
     try {
         const invoices = await gmailScanner.listScannedInvoices(req.user.user_id, 100);
-        res.json({ success: true, invoices });
+        const categoryBreakdown = gmailScanner.buildCategoryBreakdown(invoices);
+        res.json({ success: true, invoices, categoryBreakdown });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
