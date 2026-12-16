@@ -310,6 +310,53 @@ CREATE TABLE IF NOT EXISTS document_clusters (
     model_version TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS gmail_connections (
+    user_id TEXT PRIMARY KEY,
+    gmail_email TEXT,
+    access_token TEXT,
+    refresh_token TEXT,
+    scope TEXT,
+    token_expiry INTEGER,
+    client_id TEXT,
+    client_secret TEXT,
+    connection_mode TEXT DEFAULT 'oauth',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS gmail_scanned_invoices (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    gmail_message_id TEXT NOT NULL,
+    attachment_id TEXT,
+    email_subject TEXT,
+    sender TEXT,
+    received_at TEXT,
+    source_type TEXT DEFAULT 'attachment',
+    filename TEXT,
+    mime_type TEXT,
+    size_bytes INTEGER DEFAULT 0,
+    extracted_text TEXT,
+    primary_category TEXT,
+    classification_confidence REAL DEFAULT 0.0,
+    invoice_number TEXT,
+    vendor_name TEXT,
+    customer_name TEXT,
+    total_amount REAL,
+    currency TEXT DEFAULT 'USD',
+    invoice_date TEXT,
+    due_date TEXT,
+    tax_id TEXT,
+    entities_json TEXT,
+    summary_text TEXT,
+    is_anomaly INTEGER DEFAULT 0,
+    anomaly_severity TEXT DEFAULT 'NORMAL',
+    anomaly_score REAL DEFAULT 0.0,
+    anomaly_explanation TEXT,
+    indicators_json TEXT,
+    scanned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 `;
 
 const POSTGRES_SCHEMA = `
@@ -624,6 +671,56 @@ CREATE TABLE IF NOT EXISTS document_clusters (
     model_version VARCHAR(64),
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS gmail_connections (
+    user_id VARCHAR(64) PRIMARY KEY,
+    gmail_email VARCHAR(255),
+    access_token TEXT,
+    refresh_token TEXT,
+    scope TEXT,
+    token_expiry BIGINT,
+    client_id TEXT,
+    client_secret TEXT,
+    connection_mode VARCHAR(32) DEFAULT 'oauth',
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS gmail_scanned_invoices (
+    id VARCHAR(128) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+    gmail_message_id VARCHAR(128) NOT NULL,
+    attachment_id VARCHAR(255),
+    email_subject TEXT,
+    sender TEXT,
+    received_at TEXT,
+    source_type VARCHAR(32) DEFAULT 'attachment',
+    filename TEXT,
+    mime_type VARCHAR(128),
+    size_bytes BIGINT DEFAULT 0,
+    extracted_text TEXT,
+    primary_category VARCHAR(128),
+    classification_confidence NUMERIC(5, 2) DEFAULT 0.0,
+    invoice_number VARCHAR(128),
+    vendor_name TEXT,
+    customer_name TEXT,
+    total_amount NUMERIC(16, 2),
+    currency VARCHAR(16) DEFAULT 'USD',
+    invoice_date VARCHAR(64),
+    due_date VARCHAR(64),
+    tax_id VARCHAR(128),
+    entities_json TEXT,
+    summary_text TEXT,
+    is_anomaly INTEGER DEFAULT 0,
+    anomaly_severity VARCHAR(32) DEFAULT 'NORMAL',
+    anomaly_score NUMERIC(5, 4) DEFAULT 0.0,
+    anomaly_explanation TEXT,
+    indicators_json TEXT,
+    scanned_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_gmail_invoices_user ON gmail_scanned_invoices(user_id, scanned_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gmail_invoices_msg ON gmail_scanned_invoices(user_id, gmail_message_id);
 
 CREATE INDEX IF NOT EXISTS idx_doc_class_tenant ON document_classifications(tenant_id, document_id);
 CREATE INDEX IF NOT EXISTS idx_extracted_ent_tenant ON extracted_entities(tenant_id, document_id, entity_type);

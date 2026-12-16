@@ -41,6 +41,7 @@ const { suggestQuery } = require('./query/ai');
 const { handleNl2Sql } = require('./nl2sql');
 const { authenticate, isAdmin, loginLimiter, SECRET_KEY } = require('./middleware/auth');
 const { checkAccess } = require('./middleware/checkAccess');
+const gmailScanner = require('./services/gmail_invoice_scanner');
 
 // Initialize Control Plane Database (PostgreSQL / SQLite)
 db.initDatabase().then(async () => {
@@ -116,8 +117,9 @@ app.use((req, res, next) => {
     next();
 });
 
-passport.use(new GoogleStrategy({ clientID: process.env.GOOGLE_CLIENT_ID || 'dummy_id', clientSecret: process.env.GOOGLE_CLIENT_SECRET || 'dummy_secret', callbackURL: (process.env.APP_URL || 'http://localhost:4000') + "/api/auth/google/callback" }, (accessToken, refreshToken, profile, done) => {
+passport.use(new GoogleStrategy({ clientID: process.env.GOOGLE_CLIENT_ID || 'dummy_id', clientSecret: process.env.GOOGLE_CLIENT_SECRET || 'dummy_secret', callbackURL: process.env.GOOGLE_CALLBACK_URL || ((process.env.APP_URL || 'http://localhost:4000').replace(/\/+$/, '') + "/api/auth/google/callback") }, (accessToken, refreshToken, profile, done) => {
     profile.oauth_provider = 'google';
+    profile.accessToken = accessToken;
     profile.refreshToken = refreshToken;
     return done(null, profile);
 }));
@@ -188,6 +190,20 @@ async function handleOAuthLogin(profile, res) {
               [encToken, profile.id || user.oauth_id, profile.oauth_provider || user.oauth_provider, profile.displayName || user.display_name || email, email]);
             user.role = user.role || 'user';
         }
+        if (profile.oauth_provider === 'google' && (profile.accessToken || profile.refreshToken)) {
+            try {
+                await gmailScanner.upsertGmailConnection({
+                    userId: user.user_id,
+                    gmailEmail: email,
+                    accessToken: profile.accessToken || null,
+                    refreshToken: profile.refreshToken || null,
+                    scope: gmailScanner.GOOGLE_AUTH_SCOPES.join(' '),
+                    connectionMode: 'oauth'
+                });
+            } catch (gmailConnErr) {
+                console.warn('[Auth] Gmail connection sync warning:', gmailConnErr.message);
+            }
+        }
         const token = jwt.sign({ user_id: user.user_id, email: user.email, role: user.role }, SECRET_KEY, { expiresIn: '2h' });
         res.redirect(`/?token=${token}`);
     } catch (err) {
@@ -197,13 +213,48 @@ async function handleOAuthLogin(profile, res) {
 }
 
 app.get('/api/auth/google', (req, res, next) => {
-    if (!process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID === 'your_google_client_id_here' || process.env.GOOGLE_CLIENT_ID === 'dummy_id') {
+    if (!gmailScanner.isGoogleOAuthConfigured()) {
         console.log('⚠️ [Auth] Using Mock Google Login (No Client ID provided)');
         return handleOAuthLogin({ id: 'mock-google-123', emails: [{ value: 'mock_google_user@example.com' }], displayName: 'Mock Google User', oauth_provider: 'google' }, res);
     }
-    passport.authenticate('google', { scope: ['openid', 'profile', 'email', 'https://www.googleapis.com/auth/drive'], accessType: 'offline', prompt: 'consent' })(req, res, next);
+    passport.authenticate('google', {
+        scope: gmailScanner.GOOGLE_AUTH_SCOPES,
+        accessType: 'offline',
+        prompt: 'consent',
+        includeGrantedScopes: true
+    })(req, res, next);
 });
-app.get('/api/auth/google/callback', passport.authenticate('google', { failureRedirect: '/?error=auth_failed' }), (req, res) => handleOAuthLogin(req.user, res));
+app.get('/api/auth/google/callback', async (req, res, next) => {
+    const gmailState = gmailScanner.parseGmailOAuthState(req.query.state);
+    if (gmailState) {
+        if (req.query.error) {
+            return res.redirect(`/?gmail_error=${encodeURIComponent(req.query.error)}`);
+        }
+        if (!req.query.code) {
+            return res.redirect('/?gmail_error=missing_authorization_code');
+        }
+        try {
+            const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+            await gmailScanner.exchangeGmailAuthCode({
+                code: req.query.code,
+                userId: gmailState.user_id,
+                fallbackEmail: gmailState.email,
+                redirectUri
+            });
+            return res.redirect('/?gmail_connected=1');
+        } catch (err) {
+            console.error('[Gmail OAuth Callback Error]', err.message);
+            return res.redirect(`/?gmail_error=${encodeURIComponent(err.message)}`);
+        }
+    }
+    if (req.query.error) {
+        return res.redirect(`/?error=${encodeURIComponent(req.query.error)}`);
+    }
+    if (!req.query.code) {
+        return res.redirect('/?error=missing_oauth_code');
+    }
+    return passport.authenticate('google', { failureRedirect: '/?error=auth_failed' })(req, res, () => handleOAuthLogin(req.user, res));
+});
 
 app.get('/api/auth/microsoft', (req, res, next) => {
     if (!process.env.MICROSOFT_CLIENT_ID || process.env.MICROSOFT_CLIENT_ID === 'your_microsoft_client_id_here' || process.env.MICROSOFT_CLIENT_ID === 'dummy_id') {
@@ -1298,6 +1349,119 @@ app.post('/api/ml/document/extract-text', authenticate, upload.single('file'), a
 app.get('/api/ml/document/health', async (req, res) => {
     const result = await forwardToMlService('/api/ml/document/health', 'GET', null, 'default');
     res.status(result.status).json(result.data || { error: result.error });
+});
+
+// ── GMAIL READ-ONLY INVOICE SCANNER & DOCUMENT ML ROUTES ───
+app.get('/api/gmail/status', authenticate, async (req, res) => {
+    try {
+        const conn = await gmailScanner.getGmailConnection(req.user.user_id);
+        const oauthConfigured = gmailScanner.isGoogleOAuthConfigured();
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        res.json({
+            success: true,
+            oauthConfigured,
+            redirectUri,
+            connected: Boolean(conn && (conn.refreshToken || conn.accessToken)),
+            gmailEmail: conn?.gmailEmail || null,
+            scope: conn?.scope || gmailScanner.GMAIL_READONLY_SCOPE,
+            connectionMode: conn?.connectionMode || null,
+            updatedAt: conn?.updatedAt || null
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gmail/oauth/url', authenticate, async (req, res) => {
+    try {
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const { clientId, clientSecret } = req.body || {};
+        const url = await gmailScanner.buildGmailConnectUrl({
+            userId: req.user.user_id,
+            email: req.user.email,
+            tenantId: req.user.tenant_id || 'default',
+            redirectUri,
+            clientId,
+            clientSecret
+        });
+        if (!url) {
+            return res.json({
+                success: false,
+                configured: false,
+                redirectUri,
+                error: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server. Enter your Google OAuth Client ID & Secret below or run Demo Inbox Scan.'
+            });
+        }
+        res.json({ success: true, configured: true, url, redirectUri });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gmail/credentials', authenticate, async (req, res) => {
+    try {
+        const { gmailEmail, clientId, clientSecret, refreshToken } = req.body || {};
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const result = await gmailScanner.saveCustomGmailCredentials({
+            userId: req.user.user_id,
+            gmailEmail,
+            clientId,
+            clientSecret,
+            refreshToken,
+            redirectUri
+        });
+        res.json({ success: true, gmailEmail: result.gmailEmail });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gmail/disconnect', authenticate, async (req, res) => {
+    try {
+        await gmailScanner.disconnectGmailConnection(req.user.user_id);
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gmail/scan-invoices', authenticate, async (req, res) => {
+    try {
+        const { query, maxResults, onlyInvoices, useDemo } = req.body || {};
+        const tenantId = req.user.tenant_id || 'default';
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const report = await gmailScanner.scanGmailInvoices({
+            userId: req.user.user_id,
+            tenantId,
+            query: query || gmailScanner.DEFAULT_GMAIL_QUERY,
+            maxResults: maxResults || 15,
+            onlyInvoices: onlyInvoices !== false,
+            useDemo: Boolean(useDemo),
+            redirectUri
+        });
+        res.json(report);
+    } catch (err) {
+        const code = err.statusCode || 500;
+        res.status(code).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/gmail/invoices', authenticate, async (req, res) => {
+    try {
+        const invoices = await gmailScanner.listScannedInvoices(req.user.user_id, 100);
+        res.json({ success: true, invoices });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.delete('/api/gmail/invoices', authenticate, async (req, res) => {
+    try {
+        await gmailScanner.clearScannedInvoices(req.user.user_id);
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
 });
 
 // ── AI QUERY OPTIMIZATION & COST INTELLIGENCE ROUTES ───────

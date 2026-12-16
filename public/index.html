@@ -265,6 +265,9 @@
             <button class="btn btn-secondary" onclick="window.openDocumentIntelligenceModal()" id="doc-ml-nav-btn" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; color:#4338ca; border:1px solid #c7d2fe; background:#eef2ff; padding:6px 14px; border-radius:8px; cursor:pointer;" title="Unstructured Document Intelligence & Test Cases">
                 <span style="font-size:1.05rem;">🧠</span> Document ML
             </button>
+            <button class="btn btn-secondary" onclick="window.openGmailInvoiceScanner()" id="gmail-invoices-nav-btn" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; color:#b91c1c; border:1px solid #fecaca; background:#fef2f2; padding:6px 14px; border-radius:8px; cursor:pointer;" title="Connect Gmail (Read-Only) to Scan Invoices & Run Document ML">
+                <span style="font-size:1.05rem;">📧</span> Gmail Invoices
+            </button>
             <span id="admin-btn-container"></span>
             <div id="user-profile" style="font-size: 0.8rem; color: var(--text-muted); cursor:pointer; text-decoration:underline;" onclick="openProfile()"></div>
             <button class="settings-btn" onclick="openSettings()" title="Connections & Settings">⚙️</button>
@@ -1821,6 +1824,7 @@
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('similarity')" id="tab-btn-doc-similarity" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">👥 Similarity & Duplicates</button>
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('anomalies')" id="tab-btn-doc-anomalies" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">🚨 Financial Anomalies</button>
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('summarize')" id="tab-btn-doc-summarize" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">📝 Summarization</button>
+                        <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('gmail')" id="tab-btn-doc-gmail" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">📧 Gmail Invoice Scanner</button>
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('models')" id="tab-btn-doc-models" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">⚙️ Model Governance</button>
                     </div>
 
@@ -1981,6 +1985,113 @@ Tax ID: 12-3456789</textarea>
                         <div id="doc-models-container" style="border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">
                             <!-- Populated by JS -->
                         </div>
+                    </div>
+
+                    <!-- Tab 8: Gmail Read-Only Invoice Scanner & Document ML -->
+                    <div id="doc-ml-tab-gmail" class="doc-ml-tab-content" style="display:none;">
+                        <!-- Connection Card -->
+                        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                                <div style="display:flex; align-items:center; gap:10px;">
+                                    <span style="font-size:1.3rem; background:#fee2e2; color:#b91c1c; width:36px; height:36px; border-radius:8px; display:flex; align-items:center; justify-content:center;">📧</span>
+                                    <div>
+                                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                            <span style="font-size:0.82rem; font-weight:700; color:#0f172a;">Gmail Read-Only Invoice Access</span>
+                                            <span id="gmail-conn-badge" style="font-size:0.68rem; font-weight:700; padding:2px 8px; border-radius:12px; background:#f1f5f9; color:#475569;">Checking status...</span>
+                                        </div>
+                                        <div id="gmail-conn-subtext" style="font-size:0.7rem; color:#64748b; margin-top:2px;">Scope: <code>gmail.readonly</code> • Extracts PDF, DOCX &amp; email-body invoices straight into Document ML.</div>
+                                    </div>
+                                </div>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                                    <button type="button" class="btn btn-primary" id="gmail-connect-btn" onclick="window.connectGmailReadOnly()" style="font-size:0.73rem; font-weight:700; padding:6px 12px; background:#dc2626; border-color:#dc2626; color:white; border-radius:6px; cursor:pointer;">🔗 Connect Gmail (Read-Only)</button>
+                                    <button type="button" class="btn btn-secondary" onclick="window.toggleGmailManualCreds()" style="font-size:0.72rem; padding:6px 10px; border-radius:6px; cursor:pointer;">⚙️ OAuth Credentials</button>
+                                    <button type="button" class="btn btn-secondary" id="gmail-disconnect-btn" onclick="window.disconnectGmail()" style="display:none; font-size:0.72rem; padding:6px 10px; border-radius:6px; color:#dc2626; cursor:pointer;">🔌 Disconnect</button>
+                                </div>
+                            </div>
+
+                            <!-- Optional Manual OAuth2 Credentials Form -->
+                            <div id="gmail-manual-creds-box" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid #e2e8f0;">
+                                <div style="font-size:0.72rem; color:#475569; margin-bottom:8px;">
+                                    Configure custom Google OAuth2 Client credentials with <code>https://www.googleapis.com/auth/gmail.readonly</code>.
+                                    Authorized Redirect URI: <code id="gmail-redirect-uri-display" style="background:#e2e8f0; padding:1px 6px; border-radius:4px;">https://app.cloudobjectiq.com/api/auth/google/callback</code>
+                                </div>
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+                                    <input type="email" id="gmail-cred-email" placeholder="Gmail Address (optional)" style="border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.74rem;">
+                                    <input type="text" id="gmail-cred-client-id" placeholder="Google OAuth Client ID" style="border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.74rem;">
+                                    <input type="password" id="gmail-cred-client-secret" placeholder="Google OAuth Client Secret" style="border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.74rem;">
+                                    <input type="password" id="gmail-cred-refresh-token" placeholder="OAuth2 Refresh Token" style="border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.74rem;">
+                                </div>
+                                <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+                                    <button type="button" class="btn btn-secondary" onclick="window.toggleGmailManualCreds(false)" style="font-size:0.72rem; padding:5px 10px;">Cancel</button>
+                                    <button type="button" class="btn btn-primary" onclick="window.authorizeGmailWithCustomClient()" style="font-size:0.72rem; padding:5px 12px; background:#dc2626; border-color:#dc2626; color:white;">🔗 Authorize via Google OAuth</button>
+                                    <button type="button" class="btn btn-primary" onclick="window.saveGmailCredentials()" style="font-size:0.72rem; padding:5px 12px; background:#4338ca; border-color:#4338ca; color:white;">💾 Verify &amp; Save Refresh Token</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Scan Controls -->
+                        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+                            <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+                                <span style="font-size:0.72rem; font-weight:700; color:#64748b;">Search Presets:</span>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('(invoice OR receipt OR billing OR statement OR &quot;amount due&quot; OR &quot;tax invoice&quot;)')" style="font-size:0.7rem; padding:2px 8px;">All Invoices &amp; Receipts</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('has:attachment filename:pdf (invoice OR billing OR statement)')" style="font-size:0.7rem; padding:2px 8px;">PDF Invoice Attachments</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('newer_than:30d (invoice OR receipt OR payment)')" style="font-size:0.7rem; padding:2px 8px;">Last 30 Days</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('is:unread (invoice OR receipt OR billing)')" style="font-size:0.7rem; padding:2px 8px;">Unread Invoices</button>
+                            </div>
+                            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                                <input type="text" id="gmail-scan-query" value='(invoice OR receipt OR billing OR statement OR "amount due" OR "tax invoice")' placeholder="Gmail search query (e.g. has:attachment invoice)" style="flex:1; min-width:240px; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.76rem; font-family:monospace;">
+                                <select id="gmail-scan-max" style="border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.75rem;">
+                                    <option value="5">Max 5 emails</option>
+                                    <option value="15" selected>Max 15 emails</option>
+                                    <option value="25">Max 25 emails</option>
+                                    <option value="50">Max 50 emails</option>
+                                </select>
+                                <label style="display:flex; align-items:center; gap:5px; font-size:0.73rem; color:#334155; cursor:pointer; user-select:none;">
+                                    <input type="checkbox" id="gmail-scan-only-invoices" checked>
+                                    ML-filter Invoices only
+                                </label>
+                                <button type="button" class="btn btn-primary" id="gmail-scan-btn" onclick="window.runGmailInvoiceScan(false)" style="background:#059669; border-color:#059669; color:white; font-size:0.75rem; padding:7px 14px; border-radius:6px; font-weight:700;">📥 Scan Gmail &amp; Run Document ML</button>
+                                <button type="button" class="btn btn-secondary" id="gmail-demo-scan-btn" onclick="window.runGmailInvoiceScan(true)" style="font-size:0.73rem; padding:7px 12px; border-radius:6px; font-weight:600;" title="Run live Document ML pipeline on sample invoice emails">🧪 Scan Sample Inbox (Demo)</button>
+                            </div>
+                        </div>
+
+                        <!-- Scan Summary KPIs -->
+                        <div id="gmail-scan-kpis" style="display:none; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:12px;">
+                            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;">
+                                <div style="font-size:0.65rem; font-weight:700; text-transform:uppercase; color:#64748b;">Emails Scanned</div>
+                                <div id="gmail-kpi-emails" style="font-size:1.1rem; font-weight:800; color:#0f172a;">0</div>
+                            </div>
+                            <div style="background:#eef2ff; border:1px solid #c7d2fe; border-radius:8px; padding:10px 12px;">
+                                <div style="font-size:0.65rem; font-weight:700; text-transform:uppercase; color:#4338ca;">Invoices Extracted</div>
+                                <div id="gmail-kpi-invoices" style="font-size:1.1rem; font-weight:800; color:#312e81;">0</div>
+                            </div>
+                            <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:10px 12px;">
+                                <div style="font-size:0.65rem; font-weight:700; text-transform:uppercase; color:#047857;">Total Billed Value</div>
+                                <div id="gmail-kpi-total" style="font-size:1.1rem; font-weight:800; color:#065f46;">$0.00</div>
+                            </div>
+                            <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 12px;">
+                                <div style="font-size:0.65rem; font-weight:700; text-transform:uppercase; color:#b91c1c;">Flagged Anomalies</div>
+                                <div id="gmail-kpi-anomalies" style="font-size:1.1rem; font-weight:800; color:#991b1b;">0</div>
+                            </div>
+                        </div>
+
+                        <!-- Batch Toolbar -->
+                        <div id="gmail-batch-toolbar" style="display:none; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+                            <span id="gmail-batch-subtitle" style="font-size:0.74rem; font-weight:700; color:#475569;">Extracted Gmail Invoices</span>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <button type="button" class="btn btn-secondary" onclick="window.sendGmailBatchToAnomalyDetector()" style="font-size:0.72rem; padding:4px 10px; border-color:#fecaca; color:#dc2626; font-weight:700;">🚨 Open Batch in Anomaly Detector</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.exportGmailInvoicesCsv()" style="font-size:0.72rem; padding:4px 10px;">⬇️ Export CSV</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.clearGmailInvoices()" style="font-size:0.72rem; padding:4px 10px;">🗑️ Clear History</button>
+                            </div>
+                        </div>
+
+                        <!-- Scanned Invoices Results Table -->
+                        <div id="gmail-invoices-results" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; max-height:280px; overflow-y:auto;">
+                            <span style="font-size:0.78rem; color:#94a3b8;">Connect Gmail (Read-Only) and click "Scan Gmail &amp; Run Document ML" (or run Demo Scan) to extract and analyze invoices.</span>
+                        </div>
+
+                        <!-- Selected Invoice Inspector -->
+                        <div id="gmail-invoice-inspector" style="display:none; margin-top:12px; background:#ffffff; border:1px solid #c7d2fe; border-radius:10px; padding:14px;"></div>
                     </div>
 
                 </div>

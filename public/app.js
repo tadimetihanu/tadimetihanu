@@ -47,6 +47,30 @@ if (_urlParams.get('token')) {
 if (_urlParams.get('error')) {
     setTimeout(() => alert('OAuth Login Failed: ' + _urlParams.get('error').replace(/_/g, ' ')), 500);
 }
+if (_urlParams.get('gmail_connected') === '1') {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    window.addEventListener('DOMContentLoaded', () => {
+        setTimeout(() => {
+            if (localStorage.getItem('ciq_token') && typeof window.openGmailInvoiceScanner === 'function') {
+                window.openGmailInvoiceScanner();
+                if (typeof showToast === 'function') {
+                    showToast('Gmail read-only access connected successfully!', 'success');
+                }
+            }
+        }, 400);
+    });
+}
+if (_urlParams.get('gmail_error')) {
+    const gmailErrMsg = _urlParams.get('gmail_error');
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setTimeout(() => {
+        if (typeof showToast === 'function') {
+            showToast('Gmail connection failed: ' + gmailErrMsg, 'error');
+        } else {
+            alert('Gmail connection failed: ' + gmailErrMsg);
+        }
+    }, 500);
+}
 // -------------------------
 let _token = null;
 let _user = null;
@@ -4474,7 +4498,7 @@ window.queryActiveCatalogModal = () => {
 // 🧠 DOCUMENT ML INTELLIGENCE CENTER & VERIFICATION SUITE CONTROLLER
 // ═════════════════════════════════════════════════════════════════════
 
-window.openDocumentIntelligenceModal = async () => {
+window.openDocumentIntelligenceModal = async (initialTab = 'classification') => {
     const modal = document.getElementById('doc-intelligence-modal');
     if (!modal) return;
     modal.style.display = 'flex';
@@ -4492,6 +4516,15 @@ window.openDocumentIntelligenceModal = async () => {
 
     // Preload default sample into classification
     window.loadDocSample('invoice');
+    if (initialTab && initialTab !== 'classification') {
+        window.switchDocMlTab(initialTab);
+    } else {
+        window.switchDocMlTab('classification');
+    }
+};
+
+window.openGmailInvoiceScanner = () => {
+    return window.openDocumentIntelligenceModal('gmail');
 };
 
 window.closeDocumentIntelligenceModal = () => {
@@ -4502,10 +4535,11 @@ window.closeDocumentIntelligenceModal = () => {
 window._activeDocMlTab = 'classification';
 window._uploadedDocMlCtx = null;
 window._customAnomalyRecords = null;
+window._gmailScannedInvoices = [];
 
 window.switchDocMlTab = (tab) => {
     window._activeDocMlTab = tab;
-    const tabs = ['classification', 'ner', 'rerank', 'similarity', 'anomalies', 'summarize', 'models'];
+    const tabs = ['classification', 'ner', 'rerank', 'similarity', 'anomalies', 'summarize', 'gmail', 'models'];
     tabs.forEach(t => {
         const content = document.getElementById('doc-ml-tab-' + t);
         const btn = document.getElementById('tab-btn-doc-' + t);
@@ -4525,6 +4559,7 @@ window.switchDocMlTab = (tab) => {
 
     if (tab === 'models') window.loadDocModelsStatus();
     if (tab === 'anomalies' && !window._anomaliesLoaded) window.runLiveAnomalies();
+    if (tab === 'gmail') window.loadGmailScannerState();
 };
 
 // ── Document Upload & Text Extraction Helpers ────────────────────────
@@ -5220,7 +5255,434 @@ window.runLiveSummarize = async () => {
     }
 };
 
-// ── 8. Model Governance & Status ────────────────────────────────────
+// ── 8. Gmail Read-Only Invoice Scanner & Document ML ────────────────
+function escapeGmailHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+window.loadGmailScannerState = async () => {
+    const badge = document.getElementById('gmail-conn-badge');
+    const subtext = document.getElementById('gmail-conn-subtext');
+    const connectBtn = document.getElementById('gmail-connect-btn');
+    const disconnectBtn = document.getElementById('gmail-disconnect-btn');
+    const redirectDisplay = document.getElementById('gmail-redirect-uri-display');
+
+    try {
+        const [statusRes, invRes] = await Promise.all([
+            apiFetch('/api/gmail/status'),
+            apiFetch('/api/gmail/invoices')
+        ]);
+
+        if (redirectDisplay && statusRes?.redirectUri) {
+            redirectDisplay.textContent = statusRes.redirectUri;
+        }
+
+        if (badge) {
+            if (statusRes?.connected) {
+                badge.textContent = `🟢 Connected: ${statusRes.gmailEmail || 'Gmail Account'} (Read-Only)`;
+                badge.style.background = '#dcfce7';
+                badge.style.color = '#166534';
+                if (connectBtn) connectBtn.textContent = '🔄 Reconnect Gmail';
+                if (disconnectBtn) disconnectBtn.style.display = 'inline-block';
+            } else if (statusRes?.oauthConfigured) {
+                badge.textContent = '⚪ Not Connected (OAuth Ready)';
+                badge.style.background = '#fef3c7';
+                badge.style.color = '#92400e';
+                if (connectBtn) connectBtn.textContent = '🔗 Connect Gmail (Read-Only)';
+                if (disconnectBtn) disconnectBtn.style.display = 'none';
+            } else {
+                badge.textContent = '⚙️ Server OAuth Pending (Credentials or Demo)';
+                badge.style.background = '#f1f5f9';
+                badge.style.color = '#475569';
+                if (connectBtn) connectBtn.textContent = '🔗 Connect Gmail (Read-Only)';
+                if (disconnectBtn) disconnectBtn.style.display = 'none';
+            }
+        }
+        if (subtext && statusRes?.redirectUri) {
+            subtext.innerHTML = `Scope: <code>gmail.readonly</code> • Callback: <code>${escapeGmailHtml(statusRes.redirectUri)}</code>`;
+        }
+
+        if (invRes && Array.isArray(invRes.invoices) && invRes.invoices.length > 0) {
+            window._gmailScannedInvoices = invRes.invoices;
+            renderGmailInvoicesTable(invRes.invoices);
+        }
+    } catch (err) {
+        if (badge) {
+            badge.textContent = '⚠️ Status check failed';
+            badge.style.background = '#fee2e2';
+            badge.style.color = '#991b1b';
+        }
+    }
+};
+
+window.toggleGmailManualCreds = (forceShow) => {
+    const box = document.getElementById('gmail-manual-creds-box');
+    if (!box) return;
+    if (typeof forceShow === 'boolean') {
+        box.style.display = forceShow ? 'block' : 'none';
+    } else {
+        box.style.display = box.style.display === 'none' ? 'block' : 'none';
+    }
+};
+
+window.connectGmailReadOnly = async () => {
+    try {
+        const res = await apiFetch('/api/gmail/oauth/url', { method: 'POST' });
+        if (res && res.configured && res.url) {
+            window.location.href = res.url;
+            return;
+        }
+        window.toggleGmailManualCreds(true);
+        if (typeof showToast === 'function') {
+            showToast(res?.error || 'Configure GOOGLE_CLIENT_ID/SECRET or enter OAuth2 credentials below (or run Demo Scan).', 'warning');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') {
+            showToast(`Gmail connect failed: ${err.message}`, 'error');
+        }
+    }
+};
+
+window.authorizeGmailWithCustomClient = async () => {
+    const clientId = document.getElementById('gmail-cred-client-id')?.value?.trim();
+    const clientSecret = document.getElementById('gmail-cred-client-secret')?.value?.trim();
+    if (!clientId || !clientSecret) {
+        if (typeof showToast === 'function') showToast('Please enter Client ID and Client Secret first.', 'warning');
+        return;
+    }
+    try {
+        const res = await apiFetch('/api/gmail/oauth/url', {
+            method: 'POST',
+            body: { clientId, clientSecret }
+        });
+        if (res && res.configured && res.url) {
+            window.location.href = res.url;
+            return;
+        }
+        throw new Error(res?.error || 'Could not generate OAuth URL');
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    }
+};
+
+window.saveGmailCredentials = async () => {
+    const gmailEmail = document.getElementById('gmail-cred-email')?.value?.trim();
+    const clientId = document.getElementById('gmail-cred-client-id')?.value?.trim();
+    const clientSecret = document.getElementById('gmail-cred-client-secret')?.value?.trim();
+    const refreshToken = document.getElementById('gmail-cred-refresh-token')?.value?.trim();
+
+    if (!clientId || !clientSecret || !refreshToken) {
+        if (typeof showToast === 'function') showToast('Please enter Client ID, Client Secret, and Refresh Token.', 'warning');
+        return;
+    }
+
+    try {
+        const res = await apiFetch('/api/gmail/credentials', {
+            method: 'POST',
+            body: { gmailEmail, clientId, clientSecret, refreshToken }
+        });
+        if (!res || res.success === false) {
+            throw new Error(res?.error || 'Failed to verify Gmail credentials');
+        }
+        window.toggleGmailManualCreds(false);
+        if (typeof showToast === 'function') {
+            showToast(`Connected Gmail: ${res.gmailEmail || 'Verified'}`, 'success');
+        }
+        await window.loadGmailScannerState();
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    }
+};
+
+window.disconnectGmail = async () => {
+    try {
+        await apiFetch('/api/gmail/disconnect', { method: 'POST' });
+        if (typeof showToast === 'function') showToast('Gmail connection removed.', 'info');
+        await window.loadGmailScannerState();
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    }
+};
+
+window.setGmailQueryPreset = (q) => {
+    const input = document.getElementById('gmail-scan-query');
+    if (input) input.value = q;
+};
+
+window.runGmailInvoiceScan = async (useDemo = false) => {
+    const query = document.getElementById('gmail-scan-query')?.value?.trim();
+    const maxResults = parseInt(document.getElementById('gmail-scan-max')?.value || '15', 10);
+    const onlyInvoices = document.getElementById('gmail-scan-only-invoices')?.checked !== false;
+    const scanBtn = document.getElementById('gmail-scan-btn');
+    const demoBtn = document.getElementById('gmail-demo-scan-btn');
+    const resultsBox = document.getElementById('gmail-invoices-results');
+
+    if (scanBtn) scanBtn.disabled = true;
+    if (demoBtn) demoBtn.disabled = true;
+    if (resultsBox) {
+        resultsBox.innerHTML = `<div style="color:#4338ca; font-weight:600; padding:10px;">⏳ ${useDemo ? 'Scanning sample invoice emails' : 'Reading Gmail messages & attachments (read-only)'} and running Classification, NER, Summarization &amp; Anomaly Detection...</div>`;
+    }
+
+    try {
+        const res = await apiFetch('/api/gmail/scan-invoices', {
+            method: 'POST',
+            body: { query, maxResults, onlyInvoices, useDemo }
+        });
+        if (!res || res.success === false) {
+            throw new Error(res?.error || 'Gmail scan failed');
+        }
+
+        const invoices = res.invoices || [];
+        window._gmailScannedInvoices = invoices;
+        renderGmailInvoicesTable(invoices, res);
+
+        if (typeof showToast === 'function') {
+            showToast(`Scanned ${res.emailsScanned} emails → ${res.invoicesDetected} invoice(s) analyzed (${res.anomalousCount} flagged).`, 'success');
+        }
+    } catch (err) {
+        if (resultsBox) {
+            resultsBox.innerHTML = `<div style="color:#dc2626; padding:8px; font-size:0.78rem;">⚠️ ${escapeGmailHtml(err.message)}</div>`;
+        }
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    } finally {
+        if (scanBtn) scanBtn.disabled = false;
+        if (demoBtn) demoBtn.disabled = false;
+    }
+};
+
+function renderGmailInvoicesTable(invoices, summaryMeta = null) {
+    const kpis = document.getElementById('gmail-scan-kpis');
+    const toolbar = document.getElementById('gmail-batch-toolbar');
+    const resultsBox = document.getElementById('gmail-invoices-results');
+    const inspector = document.getElementById('gmail-invoice-inspector');
+    if (inspector) inspector.style.display = 'none';
+
+    const list = Array.isArray(invoices) ? invoices : [];
+    const totalBilled = summaryMeta?.totalBilledUsd ?? list.reduce((s, i) => s + (Number(i.total_amount) || 0), 0);
+    const anomalies = summaryMeta?.anomalousCount ?? list.filter(i => i.is_anomaly).length;
+    const emailsCount = summaryMeta?.emailsScanned ?? list.length;
+
+    if (kpis) {
+        kpis.style.display = list.length > 0 || summaryMeta ? 'grid' : 'none';
+        const elEmails = document.getElementById('gmail-kpi-emails');
+        const elInv = document.getElementById('gmail-kpi-invoices');
+        const elTotal = document.getElementById('gmail-kpi-total');
+        const elAnom = document.getElementById('gmail-kpi-anomalies');
+        if (elEmails) elEmails.textContent = String(emailsCount);
+        if (elInv) elInv.textContent = String(list.length);
+        if (elTotal) elTotal.textContent = '$' + Number(totalBilled || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (elAnom) elAnom.textContent = String(anomalies);
+    }
+
+    if (toolbar) {
+        toolbar.style.display = list.length > 0 ? 'flex' : 'none';
+        const sub = document.getElementById('gmail-batch-subtitle');
+        if (sub && summaryMeta) {
+            sub.textContent = `${summaryMeta.mode === 'demo' ? '🧪 Demo Inbox' : '📧 ' + (summaryMeta.gmailEmail || 'Gmail')} • ${summaryMeta.invoicesDetected} Invoices (${summaryMeta.skippedNonInvoices || 0} non-invoice emails filtered)`;
+        }
+    }
+
+    if (!resultsBox) return;
+    if (list.length === 0) {
+        resultsBox.innerHTML = '<div style="font-size:0.78rem; color:#64748b;">No invoice documents found for the current query.</div>';
+        return;
+    }
+
+    resultsBox.innerHTML = `
+        <table style="width:100%; border-collapse:collapse; font-size:0.73rem; text-align:left; background:#ffffff; border-radius:6px; overflow:hidden;">
+            <thead style="background:#f1f5f9; color:#475569; font-size:0.66rem; text-transform:uppercase;">
+                <tr>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Source / Subject</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Invoice #</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Vendor</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Dates</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Amount</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">ML Category</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Anomaly</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${list.map(inv => {
+                    const sev = inv.anomaly_severity || 'NORMAL';
+                    const sevBg = sev === 'CRITICAL' ? '#fee2e2' : (sev === 'HIGH' ? '#ffedd5' : (sev === 'MEDIUM' ? '#fef9c3' : '#dcfce7'));
+                    const sevColor = sev === 'CRITICAL' ? '#991b1b' : (sev === 'HIGH' ? '#9a3412' : (sev === 'MEDIUM' ? '#854d0e' : '#166534'));
+                    const amtStr = inv.total_amount !== null && inv.total_amount !== undefined
+                        ? `${escapeGmailHtml(inv.currency || 'USD')} ${Number(inv.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : '—';
+                    return `
+                        <tr style="border-bottom:1px solid #f1f5f9;">
+                            <td style="padding:8px 10px; max-width:210px;">
+                                <div style="font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeGmailHtml(inv.email_subject)}">${escapeGmailHtml(inv.email_subject)}</div>
+                                <div style="font-size:0.66rem; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${inv.source_type === 'attachment' ? '📎' : '✉️'} ${escapeGmailHtml(inv.filename)} • ${escapeGmailHtml(inv.sender)}</div>
+                            </td>
+                            <td style="padding:8px 10px; font-family:monospace; font-weight:700; color:#312e81;">${escapeGmailHtml(inv.invoice_number || '—')}</td>
+                            <td style="padding:8px 10px; color:#334155;">${escapeGmailHtml(inv.vendor_name || '—')}</td>
+                            <td style="padding:8px 10px; font-size:0.68rem; color:#475569;">
+                                <div>Inv: ${escapeGmailHtml(inv.invoice_date || '—')}</div>
+                                <div>Due: ${escapeGmailHtml(inv.due_date || '—')}</div>
+                            </td>
+                            <td style="padding:8px 10px; text-align:right; font-weight:700; font-family:monospace; color:#0f172a;">${amtStr}</td>
+                            <td style="padding:8px 10px;">
+                                <span style="background:#e0e7ff; color:#3730a3; padding:2px 6px; border-radius:4px; font-weight:700; font-size:0.66rem;">${escapeGmailHtml(inv.primary_category || 'Invoices')} (${Math.round(inv.classification_confidence || 0)}%)</span>
+                            </td>
+                            <td style="padding:8px 10px;">
+                                <span style="background:${sevBg}; color:${sevColor}; padding:2px 7px; border-radius:10px; font-weight:800; font-size:0.66rem;">${escapeGmailHtml(sev)}</span>
+                            </td>
+                            <td style="padding:8px 10px; text-align:right; white-space:nowrap;">
+                                <button type="button" class="btn btn-secondary" onclick="window.inspectGmailInvoice('${escapeGmailHtml(inv.id)}')" style="font-size:0.68rem; padding:3px 7px;">🔍 Details</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.loadGmailInvoiceInDocMl('${escapeGmailHtml(inv.id)}')" style="font-size:0.68rem; padding:3px 7px; border-color:#c7d2fe; color:#4338ca;">🧠 Doc ML</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+window.inspectGmailInvoice = (id) => {
+    const inv = (window._gmailScannedInvoices || []).find(i => i.id === id);
+    const box = document.getElementById('gmail-invoice-inspector');
+    if (!inv || !box) return;
+
+    const entities = inv.entities || [];
+    const indicators = inv.indicators || [];
+    box.style.display = 'block';
+    box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px;">
+            <div>
+                <div style="font-size:0.85rem; font-weight:800; color:#0f172a;">${escapeGmailHtml(inv.email_subject)}</div>
+                <div style="font-size:0.7rem; color:#64748b;">From: ${escapeGmailHtml(inv.sender)} • File: ${escapeGmailHtml(inv.filename)} • Received: ${escapeGmailHtml(inv.received_at || '')}</div>
+            </div>
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('gmail-invoice-inspector').style.display='none'" style="font-size:0.7rem; padding:3px 8px;">✕ Close</button>
+        </div>
+
+        ${inv.summary_text ? `
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:10px;">
+                <div style="font-size:0.68rem; font-weight:800; text-transform:uppercase; color:#0891b2; margin-bottom:4px;">Document ML Executive Summary</div>
+                <div style="font-size:0.75rem; color:#1e293b; line-height:1.45;">${escapeGmailHtml(inv.summary_text)}</div>
+            </div>
+        ` : ''}
+
+        ${indicators.length ? `
+            <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px; margin-bottom:10px;">
+                <div style="font-size:0.68rem; font-weight:800; text-transform:uppercase; color:#b91c1c; margin-bottom:4px;">Anomaly Indicators (${escapeGmailHtml(inv.anomaly_severity)})</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    ${indicators.map(ind => `
+                        <span style="font-size:0.7rem; background:#ffffff; border:1px solid #fecaca; padding:3px 8px; border-radius:6px; color:#991b1b;">
+                            <b>${escapeGmailHtml(ind.indicator_code)}</b>: ${escapeGmailHtml(ind.description)}
+                        </span>
+                    `).join('')}
+                </div>
+            </div>
+        ` : ''}
+
+        <div style="margin-bottom:10px;">
+            <div style="font-size:0.68rem; font-weight:800; text-transform:uppercase; color:#059669; margin-bottom:6px;">Extracted Named Entities (${entities.length})</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${entities.length ? entities.map(e => `
+                    <span style="background:#f1f5f9; color:#1e293b; padding:3px 8px; border-radius:6px; font-size:0.71rem; border:1px solid #e2e8f0;">
+                        <b style="color:#4338ca;">[${escapeGmailHtml(e.entity_type)}]</b> ${escapeGmailHtml(e.entity_value)}
+                    </span>
+                `).join('') : '<span style="font-size:0.72rem; color:#94a3b8;">No entities extracted.</span>'}
+            </div>
+        </div>
+
+        <details>
+            <summary style="cursor:pointer; font-size:0.72rem; font-weight:700; color:#475569;">View Raw Extracted Text</summary>
+            <pre style="margin-top:8px; background:#0f172a; color:#e2e8f0; padding:10px; border-radius:8px; font-size:0.72rem; max-height:180px; overflow:auto; white-space:pre-wrap;">${escapeGmailHtml(inv.extracted_text || '')}</pre>
+        </details>
+    `;
+};
+
+window.loadGmailInvoiceInDocMl = async (id) => {
+    const inv = (window._gmailScannedInvoices || []).find(i => i.id === id);
+    if (!inv) return;
+
+    const text = inv.extracted_text || '';
+    const classifyInput = document.getElementById('doc-classify-input');
+    const nerInput = document.getElementById('doc-ner-input');
+    const summarizeInput = document.getElementById('doc-summarize-input');
+    const simRefInput = document.getElementById('doc-sim-ref');
+
+    if (classifyInput) classifyInput.value = text;
+    if (nerInput) nerInput.value = text;
+    if (summarizeInput) summarizeInput.value = text;
+    if (simRefInput) simRefInput.value = text;
+
+    window._uploadedDocMlCtx = {
+        filename: inv.filename || inv.email_subject || inv.id,
+        text,
+        chunks: [{ chunk_id: 'page_1', page_number: 1, text }]
+    };
+
+    window.switchDocMlTab('ner');
+    await window.runLiveNer();
+    if (typeof showToast === 'function') {
+        showToast(`Loaded "${inv.filename}" into Document ML playgrounds.`, 'success');
+    }
+};
+
+window.sendGmailBatchToAnomalyDetector = async () => {
+    const list = window._gmailScannedInvoices || [];
+    if (!list.length) {
+        if (typeof showToast === 'function') showToast('Scan Gmail invoices first.', 'warning');
+        return;
+    }
+
+    window._customAnomalyRecords = list.map(inv => ({
+        document_id: inv.invoice_number ? `${inv.invoice_number} (${inv.filename})` : inv.id,
+        invoice_number: inv.invoice_number || null,
+        vendor_or_company: inv.vendor_name || null,
+        customer_name: inv.customer_name || null,
+        total_amount: inv.total_amount !== null && inv.total_amount !== undefined ? Number(inv.total_amount) : null,
+        currency: inv.currency || 'USD',
+        invoice_date: inv.invoice_date || null,
+        due_date: inv.due_date || null
+    }));
+
+    const label = document.getElementById('doc-anomalies-batch-label');
+    const resetBtn = document.getElementById('doc-anomalies-reset-btn');
+    if (label) label.textContent = `Gmail Scanned Invoices Batch (${list.length} records):`;
+    if (resetBtn) resetBtn.style.display = 'inline-block';
+
+    window.switchDocMlTab('anomalies');
+    await window.runLiveAnomalies();
+};
+
+window.exportGmailInvoicesCsv = () => {
+    const list = window._gmailScannedInvoices || [];
+    if (!list.length) return;
+    const headers = ['id', 'email_subject', 'sender', 'received_at', 'filename', 'invoice_number', 'vendor_name', 'customer_name', 'total_amount', 'currency', 'invoice_date', 'due_date', 'tax_id', 'primary_category', 'classification_confidence', 'anomaly_severity', 'anomaly_score'];
+    const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [headers.join(',')].concat(list.map(inv => headers.map(h => escapeCsv(inv[h])).join(',')));
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cloudobjectiq_gmail_invoices_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+};
+
+window.clearGmailInvoices = async () => {
+    try {
+        await apiFetch('/api/gmail/invoices', { method: 'DELETE' });
+        window._gmailScannedInvoices = [];
+        renderGmailInvoicesTable([]);
+        if (typeof showToast === 'function') showToast('Cleared scanned Gmail invoice history.', 'info');
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    }
+};
+
+// ── 9. Model Governance & Status ────────────────────────────────────
 window.loadDocModelsStatus = async () => {
     const container = document.getElementById('doc-models-container');
     if (!container) return;
