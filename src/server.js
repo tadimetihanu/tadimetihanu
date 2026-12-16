@@ -223,7 +223,7 @@ app.get('/api/auth/google', (req, res, next) => {
     passport.authenticate('google', {
         scope: gmailScanner.GOOGLE_AUTH_SCOPES,
         accessType: 'offline',
-        prompt: 'consent',
+        prompt: 'select_account consent',
         includeGrantedScopes: true
     })(req, res, next);
 });

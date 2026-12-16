@@ -103,7 +103,7 @@ async function buildGmailConnectUrl({ userId, email, tenantId = 'default', redir
     const state = buildGmailOAuthState({ user_id: userId, email, tenant_id: tenantId, purpose });
     return oauth2Client.generateAuthUrl({
         access_type: 'offline',
-        prompt: 'consent',
+        prompt: 'select_account consent',
         include_granted_scopes: true,
         scope: GOOGLE_AUTH_SCOPES,
         state
