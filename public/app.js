@@ -71,6 +71,30 @@ if (_urlParams.get('gmail_error')) {
         }
     }, 500);
 }
+if (_urlParams.get('gdrive_connected') === '1') {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    window.addEventListener('DOMContentLoaded', () => {
+        setTimeout(() => {
+            if (localStorage.getItem('ciq_token') && typeof window.openGoogleDriveModal === 'function') {
+                window.openGoogleDriveModal();
+                if (typeof showToast === 'function') {
+                    showToast('Google Drive connected successfully!', 'success');
+                }
+            }
+        }, 400);
+    });
+}
+if (_urlParams.get('gdrive_error')) {
+    const gdriveErrMsg = _urlParams.get('gdrive_error');
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setTimeout(() => {
+        if (typeof showToast === 'function') {
+            showToast('Google Drive connection failed: ' + gdriveErrMsg, 'error');
+        } else {
+            alert('Google Drive connection failed: ' + gdriveErrMsg);
+        }
+    }, 500);
+}
 // -------------------------
 let _token = null;
 let _user = null;
@@ -2418,6 +2442,17 @@ async function loadFiles() {
         if (data.success) {
             _allFiles = data.files;
             renderFileList(_allFiles);
+        } else {
+            const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
+            const isGDrive = activeTarget && ['gdrive', 'googledrive', 'drive'].includes((activeTarget.provider_type || '').toLowerCase());
+            if (isGDrive) {
+                list.innerHTML = `<li style="padding:12px; font-size:0.78rem; color:#9a3412; background:#fff7ed; border-radius:8px; border:1px solid #fed7aa;">
+                    <div style="font-weight:700; margin-bottom:6px;">⚠️ ${escapeGmailHtml(data.error || 'Google Drive access required')}</div>
+                    <button type="button" class="btn btn-primary" onclick="window.openGoogleDriveModal()" style="font-size:0.72rem; padding:4px 10px; background:#2563eb; border-color:#2563eb; color:white;">📁 Open Google Drive Access</button>
+                </li>`;
+            } else {
+                list.innerHTML = `<li style="color:var(--error); padding:10px;">${escapeGmailHtml(data.error || 'Access Error')}</li>`;
+            }
         }
     } catch (err) {
         list.innerHTML = '<li style="color:var(--error); padding:10px;">Access Error</li>';
@@ -4527,6 +4562,10 @@ window.openGmailInvoiceScanner = () => {
     return window.openDocumentIntelligenceModal('gmail');
 };
 
+window.openGoogleDriveModal = () => {
+    return window.openDocumentIntelligenceModal('gdrive');
+};
+
 window.closeDocumentIntelligenceModal = () => {
     const modal = document.getElementById('doc-intelligence-modal');
     if (modal) modal.style.display = 'none';
@@ -4536,10 +4575,14 @@ window._activeDocMlTab = 'classification';
 window._uploadedDocMlCtx = null;
 window._customAnomalyRecords = null;
 window._gmailScannedInvoices = [];
+window._gdriveCurrentFolderId = 'root';
+window._gdriveCurrentFolderName = 'All / Root';
+window._gdriveListedFiles = [];
+window._gdriveMlDocuments = [];
 
 window.switchDocMlTab = (tab) => {
     window._activeDocMlTab = tab;
-    const tabs = ['classification', 'ner', 'rerank', 'similarity', 'anomalies', 'summarize', 'gmail', 'models'];
+    const tabs = ['classification', 'ner', 'rerank', 'similarity', 'anomalies', 'summarize', 'gmail', 'gdrive', 'models'];
     tabs.forEach(t => {
         const content = document.getElementById('doc-ml-tab-' + t);
         const btn = document.getElementById('tab-btn-doc-' + t);
@@ -4560,6 +4603,7 @@ window.switchDocMlTab = (tab) => {
     if (tab === 'models') window.loadDocModelsStatus();
     if (tab === 'anomalies' && !window._anomaliesLoaded) window.runLiveAnomalies();
     if (tab === 'gmail') window.loadGmailScannerState();
+    if (tab === 'gdrive') window.loadGoogleDriveState();
 };
 
 // ── Document Upload & Text Extraction Helpers ────────────────────────
@@ -5682,7 +5726,355 @@ window.clearGmailInvoices = async () => {
     }
 };
 
-// ── 9. Model Governance & Status ────────────────────────────────────
+// ── 9. Google Drive Files Access & Document ML ──────────────────────
+window.loadGoogleDriveState = async () => {
+    const badge = document.getElementById('gdrive-conn-badge');
+    const subtext = document.getElementById('gdrive-conn-subtext');
+    const connectBtn = document.getElementById('gdrive-connect-btn');
+    const warningBox = document.getElementById('gdrive-api-warning');
+
+    try {
+        const statusRes = await apiFetch('/api/gdrive/status');
+        if (warningBox) warningBox.style.display = 'none';
+
+        if (badge) {
+            if (statusRes?.connected && statusRes?.driveApiEnabled && statusRes?.hasDriveScope) {
+                badge.textContent = `🟢 Connected: ${statusRes.userEmail || 'Google Drive'}`;
+                badge.style.background = '#dcfce7';
+                badge.style.color = '#166534';
+                if (connectBtn) connectBtn.textContent = '🔄 Reconnect Drive';
+            } else if (statusRes?.connected && statusRes?.error) {
+                badge.textContent = '⚠️ Drive API / Scope Needed';
+                badge.style.background = '#ffedd5';
+                badge.style.color = '#9a3412';
+                if (warningBox) {
+                    warningBox.style.display = 'block';
+                    warningBox.innerHTML = `<b>Action required:</b> ${escapeGmailHtml(statusRes.error)}`;
+                }
+            } else {
+                badge.textContent = statusRes?.oauthConfigured ? '⚪ Not Connected (OAuth Ready)' : '⚪ Not Connected';
+                badge.style.background = '#fef3c7';
+                badge.style.color = '#92400e';
+                if (connectBtn) connectBtn.textContent = '🔗 Connect Google Drive';
+            }
+        }
+
+        if (subtext && statusRes?.storageQuota) {
+            const usedGb = (Number(statusRes.storageQuota.usage || 0) / (1024 ** 3)).toFixed(2);
+            const limitGb = statusRes.storageQuota.limit
+                ? (Number(statusRes.storageQuota.limit) / (1024 ** 3)).toFixed(0) + ' GB'
+                : 'Unlimited';
+            subtext.textContent = `Scope: drive • Storage Used: ${usedGb} GB of ${limitGb}`;
+        }
+
+        if (statusRes?.connected && statusRes?.driveApiEnabled) {
+            await window.loadGoogleDriveFiles();
+        }
+    } catch (err) {
+        if (badge) {
+            badge.textContent = '⚠️ Status check failed';
+            badge.style.background = '#fee2e2';
+            badge.style.color = '#991b1b';
+        }
+    }
+};
+
+window.connectGoogleDrive = async () => {
+    try {
+        const res = await apiFetch('/api/gdrive/oauth/url', { method: 'POST' });
+        if (res && res.configured && res.url) {
+            window.location.href = res.url;
+            return;
+        }
+        if (typeof showToast === 'function') {
+            showToast(res?.error || 'Google OAuth is not configured on the server.', 'warning');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(`Drive connect failed: ${err.message}`, 'error');
+    }
+};
+
+window.openDriveFolder = async (folderId, folderName) => {
+    window._gdriveCurrentFolderId = folderId || 'root';
+    window._gdriveCurrentFolderName = folderName || 'Root';
+    const badge = document.getElementById('gdrive-folder-badge');
+    const resetBtn = document.getElementById('gdrive-folder-reset-btn');
+    if (badge) badge.textContent = window._gdriveCurrentFolderName;
+    if (resetBtn) resetBtn.style.display = window._gdriveCurrentFolderId === 'root' ? 'none' : 'inline-block';
+    await window.loadGoogleDriveFiles();
+};
+
+window.resetDriveFolder = async () => {
+    return window.openDriveFolder('root', 'All / Root');
+};
+
+window.loadGoogleDriveFiles = async () => {
+    const resultsBox = document.getElementById('gdrive-files-results');
+    const q = document.getElementById('gdrive-search-input')?.value?.trim() || '';
+    const mimeFilter = document.getElementById('gdrive-mime-filter')?.value || 'all';
+    const folderId = window._gdriveCurrentFolderId || 'root';
+    if (!resultsBox) return;
+
+    resultsBox.innerHTML = '<div style="color:#2563eb; font-weight:600; padding:10px;">⏳ Listing Google Drive files...</div>';
+
+    try {
+        const params = new URLSearchParams({ q, folderId, mimeFilter, pageSize: '100' });
+        const res = await apiFetch(`/api/gdrive/files?${params.toString()}`);
+        if (!res || res.success === false) {
+            throw new Error(res?.error || 'Failed to list Google Drive files');
+        }
+        const files = res.files || [];
+        window._gdriveListedFiles = files;
+        renderGoogleDriveFilesTable(files);
+    } catch (err) {
+        resultsBox.innerHTML = `<div style="color:#dc2626; padding:8px; font-size:0.78rem;">⚠️ ${escapeGmailHtml(err.message)}</div>`;
+    }
+};
+
+function renderGoogleDriveFilesTable(files) {
+    const resultsBox = document.getElementById('gdrive-files-results');
+    if (!resultsBox) return;
+    if (!files || files.length === 0) {
+        resultsBox.innerHTML = '<div style="font-size:0.78rem; color:#64748b;">No files found in this Google Drive view.</div>';
+        return;
+    }
+
+    const formatBytes = (b) => {
+        const n = Number(b || 0);
+        if (!n) return '—';
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    };
+
+    const getFileIcon = (f) => {
+        if (f.isFolder) return '📁';
+        const m = (f.mimeType || '').toLowerCase();
+        if (m.includes('pdf')) return '📕';
+        if (m.includes('spreadsheet') || m.includes('csv') || m.includes('excel')) return '📊';
+        if (m.includes('document') || m.includes('word')) return '📘';
+        if (m.includes('image')) return '🖼️';
+        return '📄';
+    };
+
+    resultsBox.innerHTML = `
+        <table style="width:100%; border-collapse:collapse; font-size:0.73rem; text-align:left; background:#ffffff; border-radius:6px; overflow:hidden;">
+            <thead style="background:#f1f5f9; color:#475569; font-size:0.66rem; text-transform:uppercase;">
+                <tr>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">File / Folder Name</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Type</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Size</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0;">Modified</th>
+                    <th style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${files.map(f => {
+                    const icon = getFileIcon(f);
+                    const modDate = f.lastModified ? new Date(f.lastModified).toLocaleDateString() : '—';
+                    const typeLabel = f.isFolder ? 'Folder' : (f.mimeType ? f.mimeType.split('/').pop().replace('vnd.google-apps.', 'Google ').replace('vnd.openxmlformats-officedocument.wordprocessingml.document', 'DOCX') : 'File');
+                    return `
+                        <tr style="border-bottom:1px solid #f1f5f9;">
+                            <td style="padding:8px 10px; max-width:260px;">
+                                ${f.isFolder
+                                    ? `<a href="#" onclick="event.preventDefault(); window.openDriveFolder('${escapeGmailHtml(f.id)}', '${escapeGmailHtml(f.name)}')" style="font-weight:700; color:#1d4ed8; text-decoration:none;">${icon} ${escapeGmailHtml(f.name)}</a>`
+                                    : `<span style="font-weight:700; color:#0f172a;">${icon} ${escapeGmailHtml(f.name)}</span>`}
+                            </td>
+                            <td style="padding:8px 10px; color:#475569; font-size:0.68rem;">${escapeGmailHtml(typeLabel)}</td>
+                            <td style="padding:8px 10px; text-align:right; font-family:monospace; color:#334155;">${f.isFolder ? '—' : formatBytes(f.size)}</td>
+                            <td style="padding:8px 10px; font-size:0.7rem; color:#64748b;">${escapeGmailHtml(modDate)}</td>
+                            <td style="padding:8px 10px; text-align:right; white-space:nowrap;">
+                                ${!f.isFolder ? `
+                                    <button type="button" class="btn btn-secondary" onclick="window.downloadGoogleDriveFile('${escapeGmailHtml(f.id)}', '${escapeGmailHtml(f.name)}')" style="font-size:0.68rem; padding:3px 7px;">⬇️</button>
+                                    <button type="button" class="btn btn-secondary" onclick="window.analyzeGoogleDriveFileWithMl('${escapeGmailHtml(f.id)}')" style="font-size:0.68rem; padding:3px 7px; border-color:#c7d2fe; color:#4338ca;">🧠 Doc ML</button>
+                                ` : ''}
+                                ${f.webViewLink ? `<a href="${escapeGmailHtml(f.webViewLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="font-size:0.68rem; padding:3px 7px; text-decoration:none;">🔗</a>` : ''}
+                            </td>
+                        </tr>
+                    `;
+                }).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+window.downloadGoogleDriveFile = async (fileId, fileName) => {
+    try {
+        const token = localStorage.getItem('ciq_token');
+        const res = await fetch(`/api/gdrive/download/${encodeURIComponent(fileId)}?name=${encodeURIComponent(fileName || '')}`, {
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+        });
+        if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            throw new Error(errJson.error || `Download failed (HTTP ${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName || 'drive_file';
+        a.click();
+        URL.revokeObjectURL(url);
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    }
+};
+
+window.uploadFileToGoogleDrive = async (file, inputEl) => {
+    if (!file) return;
+    const btn = document.getElementById('gdrive-upload-btn');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Uploading...';
+    }
+    try {
+        const token = localStorage.getItem('ciq_token');
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('folderId', window._gdriveCurrentFolderId || 'root');
+        const res = await fetch('/api/gdrive/upload', {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: formData
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+            throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
+        }
+        if (typeof showToast === 'function') showToast(`Uploaded "${file.name}" to Google Drive.`, 'success');
+        await window.loadGoogleDriveFiles();
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(err.message, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = '📤 Upload to Drive';
+        }
+        if (inputEl) inputEl.value = '';
+    }
+};
+
+window.analyzeGoogleDriveFileWithMl = async (fileId) => {
+    const file = (window._gdriveListedFiles || []).find(f => f.id === fileId);
+    if (!file) return;
+    const inspector = document.getElementById('gdrive-ml-inspector');
+    if (inspector) {
+        inspector.style.display = 'block';
+        inspector.innerHTML = `<div style="color:#4338ca; font-size:0.78rem; font-weight:600;">⏳ Downloading "${escapeGmailHtml(file.name)}" from Google Drive and running Document ML...</div>`;
+    }
+    try {
+        const res = await apiFetch('/api/gdrive/analyze-ml', {
+            method: 'POST',
+            body: { fileId: file.id, filename: file.name, mimeType: file.mimeType }
+        });
+        if (!res || res.success === false) {
+            throw new Error(res?.error || 'Drive Document ML analysis failed');
+        }
+        window._gdriveMlDocuments = res.documents || [];
+        renderDriveMlInspector(window._gdriveMlDocuments);
+    } catch (err) {
+        if (inspector) {
+            inspector.innerHTML = `<div style="color:#dc2626; font-size:0.78rem;">⚠️ ${escapeGmailHtml(err.message)}</div>`;
+        }
+    }
+};
+
+window.scanListedDriveFilesWithMl = async () => {
+    const candidates = (window._gdriveListedFiles || []).filter(f => !f.isFolder).slice(0, 10);
+    if (candidates.length === 0) {
+        if (typeof showToast === 'function') showToast('No non-folder Google Drive files listed to scan.', 'warning');
+        return;
+    }
+    const inspector = document.getElementById('gdrive-ml-inspector');
+    const btn = document.getElementById('gdrive-scan-ml-btn');
+    if (btn) btn.disabled = true;
+    if (inspector) {
+        inspector.style.display = 'block';
+        inspector.innerHTML = `<div style="color:#4338ca; font-size:0.78rem; font-weight:600;">⏳ Extracting &amp; running Document ML on ${candidates.length} Google Drive file(s)...</div>`;
+    }
+    try {
+        const res = await apiFetch('/api/gdrive/analyze-ml', {
+            method: 'POST',
+            body: { files: candidates, onlyInvoices: false }
+        });
+        if (!res || res.success === false) {
+            throw new Error(res?.error || 'Batch Drive Document ML failed');
+        }
+        window._gdriveMlDocuments = res.documents || [];
+        renderDriveMlInspector(window._gdriveMlDocuments, res.skippedUnsupported);
+        if (typeof showToast === 'function') {
+            showToast(`Analyzed ${res.analyzedCount} Google Drive file(s) with Document ML.`, 'success');
+        }
+    } catch (err) {
+        if (inspector) {
+            inspector.innerHTML = `<div style="color:#dc2626; font-size:0.78rem;">⚠️ ${escapeGmailHtml(err.message)}</div>`;
+        }
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+};
+
+function renderDriveMlInspector(docs, skipped = []) {
+    const inspector = document.getElementById('gdrive-ml-inspector');
+    if (!inspector) return;
+    if (!docs || docs.length === 0) {
+        inspector.innerHTML = '<div style="font-size:0.76rem; color:#64748b;">No analyzable text extracted.</div>';
+        return;
+    }
+    inspector.style.display = 'block';
+    inspector.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <span style="font-size:0.8rem; font-weight:800; color:#0f172a;">Google Drive Document ML Results (${docs.length} file${docs.length === 1 ? '' : 's'})</span>
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('gdrive-ml-inspector').style.display='none'" style="font-size:0.7rem; padding:3px 8px;">✕ Close</button>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+            ${docs.map((d, idx) => `
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                        <div>
+                            <b style="font-size:0.78rem; color:#0f172a;">${escapeGmailHtml(d.filename)}</b>
+                            <span style="background:#e0e7ff; color:#3730a3; padding:2px 6px; border-radius:4px; font-weight:700; font-size:0.66rem; margin-left:6px;">${escapeGmailHtml(d.primary_category)} (${Math.round(d.classification_confidence || 0)}%)</span>
+                            ${d.is_anomaly ? `<span style="background:#fee2e2; color:#991b1b; padding:2px 6px; border-radius:10px; font-weight:800; font-size:0.66rem; margin-left:4px;">${escapeGmailHtml(d.anomaly_severity)}</span>` : ''}
+                        </div>
+                        <button type="button" class="btn btn-secondary" onclick="window.loadDriveMlInPlaygrounds(${idx})" style="font-size:0.68rem; padding:3px 8px; border-color:#c7d2fe; color:#4338ca;">🧠 Open in Playgrounds</button>
+                    </div>
+                    ${d.summary_text ? `<div style="font-size:0.73rem; color:#334155; margin-bottom:6px;">${escapeGmailHtml(d.summary_text)}</div>` : ''}
+                    <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                        ${(d.entities || []).slice(0, 12).map(e => `
+                            <span style="background:#ffffff; border:1px solid #e2e8f0; padding:2px 6px; border-radius:4px; font-size:0.68rem;">
+                                <b style="color:#4338ca;">[${escapeGmailHtml(e.entity_type)}]</b> ${escapeGmailHtml(e.entity_value)}
+                            </span>
+                        `).join('')}
+                    </div>
+                </div>
+            `).join('')}
+        </div>
+        ${skipped && skipped.length ? `<div style="margin-top:8px; font-size:0.69rem; color:#64748b;">Skipped ${skipped.length} unsupported/empty file(s): ${escapeGmailHtml(skipped.map(s => s.name).join(', '))}</div>` : ''}
+    `;
+}
+
+window.loadDriveMlInPlaygrounds = async (idx) => {
+    const doc = (window._gdriveMlDocuments || [])[idx];
+    if (!doc) return;
+    const text = doc.extracted_text || '';
+    const classifyInput = document.getElementById('doc-classify-input');
+    const nerInput = document.getElementById('doc-ner-input');
+    const summarizeInput = document.getElementById('doc-summarize-input');
+    const simRefInput = document.getElementById('doc-sim-ref');
+    if (classifyInput) classifyInput.value = text;
+    if (nerInput) nerInput.value = text;
+    if (summarizeInput) summarizeInput.value = text;
+    if (simRefInput) simRefInput.value = text;
+    window._uploadedDocMlCtx = {
+        filename: doc.filename,
+        text,
+        chunks: [{ chunk_id: 'page_1', page_number: 1, text }]
+    };
+    window.switchDocMlTab('ner');
+    await window.runLiveNer();
+};
+
+// ── 10. Model Governance & Status ───────────────────────────────────
 window.loadDocModelsStatus = async () => {
     const container = document.getElementById('doc-models-container');
     if (!container) return;

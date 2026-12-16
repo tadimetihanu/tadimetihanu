@@ -193,7 +193,21 @@ async function runEndToEndIntegration() {
         const delData = await delRes.json();
         assert.strictEqual(delData.success, true);
 
-        console.log('   ✅ E2E Gmail -> Document ML integration test passed.');
+        // Verify Google Drive status & demo file listing endpoints
+        const driveUnauth = await fetch(`${NODE_URL}/api/gdrive/status`);
+        assert.strictEqual(driveUnauth.status, 401, 'Expected 401 for unauthenticated /api/gdrive/status');
+
+        const driveStatusRes = await fetch(`${NODE_URL}/api/gdrive/status`, { headers: authHeaders });
+        const driveStatusData = await driveStatusRes.json();
+        assert.strictEqual(driveStatusData.success, true);
+        assert.strictEqual(driveStatusData.redirectUri, 'https://app.cloudobjectiq.com/api/auth/google/callback');
+
+        const driveFilesRes = await fetch(`${NODE_URL}/api/gdrive/files?demo=true`, { headers: authHeaders });
+        const driveFilesData = await driveFilesRes.json();
+        assert.strictEqual(driveFilesData.success, true);
+        assert(Array.isArray(driveFilesData.files) && driveFilesData.files.length > 0, 'Expected Drive demo files');
+
+        console.log('   ✅ E2E Gmail + Google Drive -> Document ML integration test passed.');
     } finally {
         try { mlProc.kill(); } catch (_) {}
         try { nodeProc.kill(); } catch (_) {}

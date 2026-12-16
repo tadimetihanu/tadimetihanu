@@ -268,6 +268,9 @@
             <button class="btn btn-secondary" onclick="window.openGmailInvoiceScanner()" id="gmail-invoices-nav-btn" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; color:#b91c1c; border:1px solid #fecaca; background:#fef2f2; padding:6px 14px; border-radius:8px; cursor:pointer;" title="Connect Gmail (Read-Only) to Scan Invoices & Run Document ML">
                 <span style="font-size:1.05rem;">📧</span> Gmail Invoices
             </button>
+            <button class="btn btn-secondary" onclick="window.openGoogleDriveModal()" id="gdrive-files-nav-btn" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; color:#1d4ed8; border:1px solid #bfdbfe; background:#eff6ff; padding:6px 14px; border-radius:8px; cursor:pointer;" title="Browse Google Drive Files & Run Document ML">
+                <span style="font-size:1.05rem;">📁</span> Drive Files
+            </button>
             <span id="admin-btn-container"></span>
             <div id="user-profile" style="font-size: 0.8rem; color: var(--text-muted); cursor:pointer; text-decoration:underline;" onclick="openProfile()"></div>
             <button class="settings-btn" onclick="openSettings()" title="Connections & Settings">⚙️</button>
@@ -1825,6 +1828,7 @@
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('anomalies')" id="tab-btn-doc-anomalies" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">🚨 Financial Anomalies</button>
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('summarize')" id="tab-btn-doc-summarize" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">📝 Summarization</button>
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('gmail')" id="tab-btn-doc-gmail" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">📧 Gmail Invoice Scanner</button>
+                        <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('gdrive')" id="tab-btn-doc-gdrive" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">📁 Google Drive Files</button>
                         <button class="doc-ml-tab-btn" onclick="window.switchDocMlTab('models')" id="tab-btn-doc-models" style="padding:6px 12px; border-radius:6px; font-size:0.75rem; font-weight:700; border:1px solid #e2e8f0; cursor:pointer;">⚙️ Model Governance</button>
                     </div>
 
@@ -2092,6 +2096,63 @@ Tax ID: 12-3456789</textarea>
 
                         <!-- Selected Invoice Inspector -->
                         <div id="gmail-invoice-inspector" style="display:none; margin-top:12px; background:#ffffff; border:1px solid #c7d2fe; border-radius:10px; padding:14px;"></div>
+                    </div>
+
+                    <!-- Tab 9: Google Drive Files Access & Document ML -->
+                    <div id="doc-ml-tab-gdrive" class="doc-ml-tab-content" style="display:none;">
+                        <!-- Connection Card -->
+                        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                                <div style="display:flex; align-items:center; gap:10px;">
+                                    <span style="font-size:1.3rem; background:#dbeafe; color:#1d4ed8; width:36px; height:36px; border-radius:8px; display:flex; align-items:center; justify-content:center;">📁</span>
+                                    <div>
+                                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                            <span style="font-size:0.82rem; font-weight:700; color:#0f172a;">Google Drive Files Access</span>
+                                            <span id="gdrive-conn-badge" style="font-size:0.68rem; font-weight:700; padding:2px 8px; border-radius:12px; background:#f1f5f9; color:#475569;">Checking status...</span>
+                                        </div>
+                                        <div id="gdrive-conn-subtext" style="font-size:0.7rem; color:#64748b; margin-top:2px;">Browse, download, upload, and run Document ML on your Google Drive files.</div>
+                                    </div>
+                                </div>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                                    <button type="button" class="btn btn-primary" id="gdrive-connect-btn" onclick="window.connectGoogleDrive()" style="font-size:0.73rem; font-weight:700; padding:6px 12px; background:#2563eb; border-color:#2563eb; color:white; border-radius:6px; cursor:pointer;">🔗 Connect Google Drive</button>
+                                    <button type="button" class="btn btn-secondary" onclick="window.loadGoogleDriveFiles()" style="font-size:0.72rem; padding:6px 10px; border-radius:6px; cursor:pointer;">🔄 Refresh Files</button>
+                                </div>
+                            </div>
+                            <div id="gdrive-api-warning" style="display:none; margin-top:10px; background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:8px 12px; font-size:0.72rem; color:#9a3412;"></div>
+                        </div>
+
+                        <!-- Search, Filter & Upload Controls -->
+                        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+                            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+                                <input type="text" id="gdrive-search-input" placeholder="Search Google Drive files by name..." onkeydown="if(event.key==='Enter') window.loadGoogleDriveFiles()" style="flex:1; min-width:200px; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.76rem;">
+                                <select id="gdrive-mime-filter" onchange="window.loadGoogleDriveFiles()" style="border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.75rem;">
+                                    <option value="all">All Files &amp; Folders</option>
+                                    <option value="documents">PDFs, Docs &amp; Text</option>
+                                    <option value="pdfs">PDF Files Only</option>
+                                    <option value="spreadsheets">Sheets, CSV &amp; Excel</option>
+                                    <option value="folders">Folders Only</option>
+                                </select>
+                                <button type="button" class="btn btn-primary" onclick="window.loadGoogleDriveFiles()" style="background:#2563eb; border-color:#2563eb; color:white; font-size:0.74rem; padding:7px 14px; border-radius:6px; font-weight:700;">🔍 Search Drive</button>
+                                <input type="file" id="gdrive-upload-input" style="display:none;" onchange="window.uploadFileToGoogleDrive(this.files[0], this)">
+                                <button type="button" class="btn btn-secondary" id="gdrive-upload-btn" onclick="document.getElementById('gdrive-upload-input').click()" style="font-size:0.73rem; padding:7px 12px; border-radius:6px; font-weight:600;">📤 Upload to Drive</button>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                <div style="display:flex; align-items:center; gap:8px; font-size:0.72rem; color:#475569;">
+                                    <span>Folder:</span>
+                                    <span id="gdrive-folder-badge" style="background:#eff6ff; color:#1d4ed8; font-weight:700; padding:2px 8px; border-radius:6px;">All / Root</span>
+                                    <button type="button" id="gdrive-folder-reset-btn" class="btn btn-secondary" onclick="window.resetDriveFolder()" style="display:none; font-size:0.68rem; padding:2px 8px;">↩ Root</button>
+                                </div>
+                                <button type="button" class="btn btn-primary" id="gdrive-scan-ml-btn" onclick="window.scanListedDriveFilesWithMl()" style="background:#059669; border-color:#059669; color:white; font-size:0.73rem; padding:5px 12px; border-radius:6px; font-weight:700;">🧠 Scan Listed Docs with Document ML</button>
+                            </div>
+                        </div>
+
+                        <!-- Drive Files Table -->
+                        <div id="gdrive-files-results" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; max-height:280px; overflow-y:auto;">
+                            <span style="font-size:0.78rem; color:#94a3b8;">Connect Google Drive to view and analyze your files.</span>
+                        </div>
+
+                        <!-- Drive Document ML Inspector -->
+                        <div id="gdrive-ml-inspector" style="display:none; margin-top:12px; background:#ffffff; border:1px solid #c7d2fe; border-radius:10px; padding:14px;"></div>
                     </div>
 
                 </div>

@@ -146,10 +146,10 @@ const MOCKS = {
 
 // ── Unified Storage API ───────────────────────────────────────
 
-async function testConnection(config) {
+async function testConnection(config, options = {}) {
     try {
         if (config.type === 'gdrive' || config.type === 'googledrive') {
-            return await gdrive.testConnection(config);
+            return await gdrive.testConnection(config, options);
         } else if (config.type === 's3' || config.type === 'r2' || config.type === 'cloudflare') {
             const S3 = require('@aws-sdk/client-s3');
             const [ak = '', sk = ''] = (config.credentials || '').split(':');
@@ -180,7 +180,7 @@ async function testConnection(config) {
     }
 }
 
-async function listFiles(targetId) {
+async function listFiles(targetId, options = {}) {
     const target = await getTarget(targetId);
 
     try {
@@ -259,7 +259,7 @@ async function listFiles(targetId) {
                 };
             });
         } else if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
-            results = await gdrive.listFiles(target);
+            results = await gdrive.listFiles(target, options);
         } else {
             throw new Error(`Provider ${target.provider_type} not implemented`);
         }
@@ -338,7 +338,7 @@ async function listFiles(targetId) {
     }
 }
 
-async function uploadFile(targetId, filename, buffer, mimetype) {
+async function uploadFile(targetId, filename, buffer, mimetype, options = {}) {
     const target = await getTarget(targetId);
     const cleanKey = String(filename || '').trim().replace(/^\/+/, '');
 
@@ -402,13 +402,13 @@ async function uploadFile(targetId, filename, buffer, mimetype) {
     }
 
     if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
-        return await gdrive.uploadFile(target, cleanKey, buffer, mimetype);
+        return await gdrive.uploadFile(target, cleanKey, buffer, mimetype, options);
     }
 
     throw new Error(`Upload not implemented for ${target.provider_type}`);
 }
 
-async function uploadStream(targetId, filename, stream, mimetype, sizeHint) {
+async function uploadStream(targetId, filename, stream, mimetype, sizeHint, options = {}) {
     const target = await getTarget(targetId);
     const cleanKey = String(filename || '').trim().replace(/^\/+/, '');
 
@@ -457,13 +457,13 @@ async function uploadStream(targetId, filename, stream, mimetype, sizeHint) {
     }
 
     if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
-        return await gdrive.uploadStream(target, cleanKey, stream, mimetype);
+        return await gdrive.uploadStream(target, cleanKey, stream, mimetype, options);
     }
 
     throw new Error(`Upload stream not implemented for ${target.provider_type}`);
 }
 
-async function downloadFile(targetId, filename, destPath) {
+async function downloadFile(targetId, filename, destPath, options = {}) {
     const fs = require('fs');
     const { pipeline } = require('stream/promises');
     const target = await getTarget(targetId);
@@ -530,7 +530,7 @@ async function downloadFile(targetId, filename, destPath) {
     }
 
     if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
-        return await gdrive.downloadFile(target, cleanFilename, destPath);
+        return await gdrive.downloadFile(target, cleanFilename, destPath, options);
     }
 
     throw new Error(`Download not implemented for ${target.provider_type}`);

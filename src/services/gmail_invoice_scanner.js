@@ -51,14 +51,14 @@ function resolveOAuthRedirectUri(req) {
 }
 
 function buildGmailOAuthState(payload) {
-    return jwt.sign({ ...payload, purpose: 'gmail_connect' }, SECRET_KEY, { expiresIn: '15m' });
+    return jwt.sign({ purpose: 'gmail_connect', ...payload }, SECRET_KEY, { expiresIn: '15m' });
 }
 
 function parseGmailOAuthState(stateToken) {
     if (!stateToken || typeof stateToken !== 'string') return null;
     try {
         const decoded = jwt.verify(stateToken, SECRET_KEY);
-        if (decoded && decoded.purpose === 'gmail_connect' && decoded.user_id) {
+        if (decoded && (decoded.purpose === 'gmail_connect' || decoded.purpose === 'gdrive_connect') && decoded.user_id) {
             return decoded;
         }
     } catch (_) {}
@@ -69,7 +69,7 @@ function createOAuth2Client(clientId, clientSecret, redirectUri) {
     return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
 }
 
-async function buildGmailConnectUrl({ userId, email, tenantId = 'default', redirectUri, clientId = null, clientSecret = null }) {
+async function buildGmailConnectUrl({ userId, email, tenantId = 'default', redirectUri, clientId = null, clientSecret = null, purpose = 'gmail_connect' }) {
     let resolvedClientId = clientId && clientId.trim() ? clientId.trim() : null;
     let resolvedClientSecret = clientSecret && clientSecret.trim() ? clientSecret.trim() : null;
 
@@ -100,7 +100,7 @@ async function buildGmailConnectUrl({ userId, email, tenantId = 'default', redir
         resolvedClientSecret,
         redirectUri
     );
-    const state = buildGmailOAuthState({ user_id: userId, email, tenant_id: tenantId });
+    const state = buildGmailOAuthState({ user_id: userId, email, tenant_id: tenantId, purpose });
     return oauth2Client.generateAuthUrl({
         access_type: 'offline',
         prompt: 'consent',
@@ -637,7 +637,7 @@ async function upsertScannedInvoice(record) {
     }
 }
 
-async function runDocumentMlPipeline(candidates, { userId, tenantId = 'default', onlyInvoices = true }) {
+async function analyzeDocumentsWithMl(candidates, { userId = 'system', tenantId = 'default', onlyInvoices = false } = {}) {
     const processed = [];
     let skippedNonInvoices = 0;
 
@@ -700,14 +700,14 @@ async function runDocumentMlPipeline(candidates, { userId, tenantId = 'default',
             id: docId,
             user_id: userId,
             tenant_id: tenantId,
-            gmail_message_id: cand.gmailMessageId,
+            gmail_message_id: cand.gmailMessageId || docId,
             attachment_id: cand.attachmentId || null,
-            email_subject: cand.emailSubject,
-            sender: cand.sender,
-            received_at: cand.receivedAt,
-            source_type: cand.sourceType,
+            email_subject: cand.emailSubject || cand.filename,
+            sender: cand.sender || '',
+            received_at: cand.receivedAt || '',
+            source_type: cand.sourceType || 'document',
             filename: cand.filename,
-            mime_type: cand.mimeType,
+            mime_type: cand.mimeType || 'application/octet-stream',
             size_bytes: cand.sizeBytes || Buffer.byteLength(text, 'utf8'),
             extracted_text: text,
             primary_category: primaryCat,
@@ -732,7 +732,6 @@ async function runDocumentMlPipeline(candidates, { userId, tenantId = 'default',
         });
     }
 
-    // Run batch financial anomaly detection across all extracted invoices
     if (processed.length > 0) {
         const anomalyRecords = processed.map(inv => ({
             document_id: inv.id,
@@ -766,14 +765,18 @@ async function runDocumentMlPipeline(candidates, { userId, tenantId = 'default',
         }
     }
 
-    for (const inv of processed) {
-        await upsertScannedInvoice(inv);
-    }
-
     return {
         invoices: processed,
         skippedNonInvoices
     };
+}
+
+async function runDocumentMlPipeline(candidates, { userId, tenantId = 'default', onlyInvoices = true }) {
+    const result = await analyzeDocumentsWithMl(candidates, { userId, tenantId, onlyInvoices });
+    for (const inv of result.invoices) {
+        await upsertScannedInvoice(inv);
+    }
+    return result;
 }
 
 function getDemoSampleEmails() {
@@ -1043,6 +1046,8 @@ module.exports = {
     extractPartsFromPayload,
     htmlToPlainText,
     stripNullBytes,
+    extractTextFromBuffer,
+    analyzeDocumentsWithMl,
     parseStructuredInvoiceFields,
     scanGmailInvoices,
     listScannedInvoices,

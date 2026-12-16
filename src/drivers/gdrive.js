@@ -3,6 +3,16 @@ const { google } = require('googleapis');
 const fs = require('fs');
 const path = require('path');
 const { Readable, PassThrough } = require('stream');
+const gmailScanner = require('../services/gmail_invoice_scanner');
+
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+const PLACEHOLDER_CREDS = new Set([
+    '',
+    'demo-service-account',
+    'demo-private-key',
+    'dummy_id',
+    'dummy_secret'
+]);
 
 // Ensure local cache directory exists
 const CACHE_DIR = path.resolve('./data/cache/gdrive');
@@ -119,16 +129,35 @@ function initSampleFilesOnDisk() {
 initSampleFilesOnDisk();
 
 /**
- * Creates an authenticated Google Drive client
- * Supports:
- *  1. Service Account JSON in target.secret_key or target.access_key
- *  2. OAuth2 Client (access_key = clientId, secret_key = clientSecret:refreshToken)
- *  3. API Key or Environment fallback
+ * Formats Google Drive API errors into clear, actionable messages.
  */
-function getDriveClient(target) {
-    let auth = null;
-    const accessKey = (target.access_key || '').trim();
-    const secretKey = (target.secret_key || '').trim();
+function formatDriveError(err) {
+    const msg = (err && err.message) ? err.message : String(err || 'Google Drive API error');
+    const code = err && (err.code || err.status || err.response?.status);
+    if (/has not been used in project|it is disabled|accessNotConfigured/i.test(msg)) {
+        return new Error(
+            'Google Drive API is not enabled in your Google Cloud project. Enable "Google Drive API" in Google Cloud Console (APIs & Services → Library) and retry.'
+        );
+    }
+    if (code === 401 || /invalid_grant|invalid credentials|unauthorized/i.test(msg)) {
+        return new Error('Google Drive OAuth token expired or revoked. Please click "Connect Google Drive" to re-authorize.');
+    }
+    if (code === 403 && /insufficient|permission|scope/i.test(msg)) {
+        return new Error('Google Drive permission (drive scope) was not granted. Click "Connect Google Drive" and allow Google Drive file access.');
+    }
+    return new Error(`Google Drive error: ${msg}`);
+}
+
+/**
+ * Builds an authenticated Google Drive v3 client from either:
+ *  1. Explicit Service Account JSON on target
+ *  2. Explicit OAuth2 credentials on target (access_key = clientId, secret_key = clientSecret:refreshToken)
+ *  3. Logged-in user's Google OAuth tokens (shared from gmail_connections / users)
+ */
+async function getDriveClient(target = {}, options = {}) {
+    const accessKey = (target?.access_key || '').trim();
+    const secretKey = (target?.secret_key || '').trim();
+    const redirectUri = options.redirectUri || gmailScanner.resolveOAuthRedirectUri();
 
     // 1. Check if secretKey or accessKey is a raw Service Account JSON
     let saJson = null;
@@ -139,50 +168,135 @@ function getDriveClient(target) {
     }
 
     if (saJson && saJson.client_email && saJson.private_key) {
-        auth = new google.auth.JWT(
+        const auth = new google.auth.JWT(
             saJson.client_email,
             null,
             saJson.private_key,
-            ['https://www.googleapis.com/auth/drive']
+            [DRIVE_SCOPE]
         );
-        return google.drive({ version: 'v3', auth });
+        return { drive: google.drive({ version: 'v3', auth }), authMode: 'service_account' };
     }
 
-    // 2. Check if credentials are OAuth2 (clientId + clientSecret + refreshToken)
-    if (accessKey && secretKey) {
-        let refreshToken = '';
-        let clientSecret = secretKey;
-        if (secretKey.includes(':')) {
-            const parts = secretKey.split(':');
-            clientSecret = parts[0];
-            refreshToken = parts.slice(1).join(':');
-        }
+    // 2. Check if target has explicit non-placeholder OAuth2 credentials
+    if (!PLACEHOLDER_CREDS.has(accessKey) && !PLACEHOLDER_CREDS.has(secretKey) && secretKey.includes(':')) {
+        const parts = secretKey.split(':');
+        const clientSecret = parts[0];
+        const refreshToken = parts.slice(1).join(':');
 
-        if (refreshToken) {
-            const oauth2Client = new google.auth.OAuth2(
-                accessKey,
-                clientSecret,
-                'http://localhost:4000/api/auth/google/callback'
-            );
+        if (clientSecret && refreshToken) {
+            const oauth2Client = new google.auth.OAuth2(accessKey, clientSecret, redirectUri);
             oauth2Client.setCredentials({ refresh_token: refreshToken });
-            return google.drive({ version: 'v3', auth: oauth2Client });
+            return { drive: google.drive({ version: 'v3', auth: oauth2Client }), authMode: 'target_oauth' };
         }
     }
 
-    // 3. Fallback / Mock client check
-    return null;
+    // 3. Use logged-in user's Google OAuth tokens (from Connect Google / Gmail OAuth)
+    if (options.userId) {
+        const conn = await gmailScanner.getGmailConnection(options.userId);
+        const clientId = conn?.clientId || (gmailScanner.isGoogleOAuthConfigured() ? process.env.GOOGLE_CLIENT_ID.trim() : null);
+        const clientSecret = conn?.clientSecret || (gmailScanner.isGoogleOAuthConfigured() ? process.env.GOOGLE_CLIENT_SECRET.trim() : null);
+
+        if (conn && clientId && clientSecret && (conn.refreshToken || conn.accessToken)) {
+            const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+            const creds = {};
+            if (conn.accessToken) creds.access_token = conn.accessToken;
+            if (conn.refreshToken) creds.refresh_token = conn.refreshToken;
+            if (conn.tokenExpiry) creds.expiry_date = conn.tokenExpiry;
+            oauth2Client.setCredentials(creds);
+
+            oauth2Client.on('tokens', async (newTokens) => {
+                try {
+                    await gmailScanner.upsertGmailConnection({
+                        userId: options.userId,
+                        accessToken: newTokens.access_token || null,
+                        refreshToken: newTokens.refresh_token || null,
+                        tokenExpiry: newTokens.expiry_date || null,
+                        scope: newTokens.scope || null
+                    });
+                } catch (_) {}
+            });
+
+            return {
+                drive: google.drive({ version: 'v3', auth: oauth2Client }),
+                authMode: 'user_oauth',
+                connection: conn
+            };
+        }
+    }
+
+    // 4. Demo / unconfigured fallback
+    return { drive: null, authMode: 'demo' };
+}
+
+async function getDriveStatusForUser(userId, redirectUri) {
+    const oauthConfigured = gmailScanner.isGoogleOAuthConfigured();
+    const resolvedRedirect = redirectUri || gmailScanner.resolveOAuthRedirectUri();
+    const conn = userId ? await gmailScanner.getGmailConnection(userId) : null;
+    const connected = Boolean(conn && (conn.refreshToken || conn.accessToken));
+    const hasDriveScope = Boolean(conn?.scope && (conn.scope.includes('auth/drive') || conn.scope.includes('drive.readonly')));
+
+    if (!connected) {
+        return {
+            oauthConfigured,
+            connected: false,
+            hasDriveScope: false,
+            driveApiEnabled: null,
+            userEmail: null,
+            storageQuota: null,
+            redirectUri: resolvedRedirect
+        };
+    }
+
+    try {
+        const { drive } = await getDriveClient({}, { userId, redirectUri: resolvedRedirect });
+        if (!drive) {
+            return {
+                oauthConfigured,
+                connected: false,
+                hasDriveScope,
+                driveApiEnabled: null,
+                userEmail: conn?.gmailEmail || null,
+                storageQuota: null,
+                redirectUri: resolvedRedirect
+            };
+        }
+        const aboutRes = await drive.about.get({ fields: 'user, storageQuota' });
+        return {
+            oauthConfigured,
+            connected: true,
+            hasDriveScope: true,
+            driveApiEnabled: true,
+            userEmail: aboutRes.data.user?.emailAddress || conn?.gmailEmail || null,
+            storageQuota: aboutRes.data.storageQuota || null,
+            redirectUri: resolvedRedirect
+        };
+    } catch (err) {
+        const formatted = formatDriveError(err);
+        return {
+            oauthConfigured,
+            connected: true,
+            hasDriveScope: !/permission|scope/i.test(formatted.message),
+            driveApiEnabled: !/not enabled/i.test(formatted.message),
+            userEmail: conn?.gmailEmail || null,
+            storageQuota: null,
+            redirectUri: resolvedRedirect,
+            error: formatted.message
+        };
+    }
 }
 
 /**
- * List files in a Google Drive folder
+ * List files in Google Drive
  */
-async function listFiles(target) {
-    const drive = getDriveClient(target);
-    const folderId = (target.bucket || '').trim() || 'root';
+async function listFiles(target = {}, options = {}) {
+    const { drive } = await getDriveClient(target, options);
+    const folderId = (options.folderId !== undefined ? options.folderId : (target?.bucket || 'root')).trim() || 'root';
 
     if (!drive) {
-        console.log(`ℹ️ [GDrive] Using local/cached Google Drive catalog for target: ${target.target_name}`);
-        // Return files present in cache directory merged with sample metadata
+        if (options.requireLive) {
+            throw new Error('Google Drive is not connected. Please connect your Google account to access Drive files.');
+        }
+        console.log(`ℹ️ [GDrive] Using local/cached Google Drive catalog for target: ${target?.target_name || 'Google Drive'}`);
         const cachedFiles = fs.existsSync(CACHE_DIR) ? fs.readdirSync(CACHE_DIR) : [];
         const results = [...SAMPLE_GDRIVE_FILES];
 
@@ -202,47 +316,75 @@ async function listFiles(target) {
     }
 
     try {
-        let query = `trashed = false`;
+        const clauses = ['trashed = false'];
         if (folderId && folderId.toLowerCase() !== 'root' && folderId.toLowerCase() !== 'all') {
-            query += ` and '${folderId}' in parents`;
+            const safeFolder = folderId.replace(/'/g, "\\'");
+            clauses.push(`'${safeFolder}' in parents`);
         }
 
+        if (options.q && String(options.q).trim()) {
+            const safeSearch = String(options.q).trim().replace(/'/g, "\\'");
+            clauses.push(`name contains '${safeSearch}'`);
+        }
+
+        const mimeFilter = (options.mimeFilter || 'all').toLowerCase();
+        if (mimeFilter === 'folders') {
+            clauses.push(`mimeType = 'application/vnd.google-apps.folder'`);
+        } else if (mimeFilter === 'pdfs') {
+            clauses.push(`mimeType = 'application/pdf'`);
+        } else if (mimeFilter === 'documents') {
+            clauses.push(`(mimeType = 'application/pdf' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' or mimeType = 'text/plain')`);
+        } else if (mimeFilter === 'spreadsheets') {
+            clauses.push(`(mimeType = 'application/vnd.google-apps.spreadsheet' or mimeType = 'text/csv' or mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')`);
+        } else if (options.excludeFolders) {
+            clauses.push(`mimeType != 'application/vnd.google-apps.folder'`);
+        }
+
+        const pageSize = Math.min(Math.max(parseInt(options.pageSize, 10) || 100, 1), 1000);
         const res = await drive.files.list({
-            q: query,
-            fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, iconLink)',
-            pageSize: 1000
+            q: clauses.join(' and '),
+            fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, iconLink, parents)',
+            orderBy: 'folder,modifiedTime desc',
+            pageSize,
+            supportsAllDrives: true,
+            includeItemsFromAllDrives: true
         });
 
         const files = (res.data.files || []).map(f => ({
             id: f.id,
             name: f.name,
-            size: f.size ? parseInt(f.size, 10) : 10240, // Estimated for Google Docs
+            size: f.size ? parseInt(f.size, 10) : (f.mimeType?.startsWith('application/vnd.google-apps.') ? 10240 : 0),
             lastModified: f.modifiedTime || new Date().toISOString(),
             mimeType: f.mimeType,
-            webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`
+            isFolder: f.mimeType === 'application/vnd.google-apps.folder',
+            isGoogleWorkspace: Boolean(f.mimeType && f.mimeType.startsWith('application/vnd.google-apps.')),
+            webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+            parents: f.parents || []
         }));
 
         return files;
     } catch (err) {
-        console.warn(`⚠️ [GDrive] API scan error (${err.message}). Falling back to cached items.`);
-        return SAMPLE_GDRIVE_FILES;
+        throw formatDriveError(err);
     }
 }
 
 /**
  * Upload a file to Google Drive
  */
-async function uploadFile(target, filename, buffer, mimetype) {
-    const drive = getDriveClient(target);
-    const folderId = (target.bucket || '').trim();
+async function uploadFile(target = {}, filename, buffer, mimetype, options = {}) {
+    const { drive } = await getDriveClient(target, options);
+    const folderId = (options.folderId || target?.bucket || '').trim();
 
     // Cache locally
     const localFilePath = path.join(CACHE_DIR, path.basename(filename));
     fs.writeFileSync(localFilePath, buffer);
 
     if (!drive) {
+        if (options.requireLive) {
+            throw new Error('Google Drive is not connected. Please connect your Google account to upload files.');
+        }
         console.log(`ℹ️ [GDrive] Uploaded ${filename} (${buffer.length} bytes) to local Google Drive cache`);
-        return { bucket: target.bucket || 'root', key: filename, size: buffer.length };
+        return { bucket: target?.bucket || 'root', key: filename, size: buffer.length };
     }
 
     const readable = new Readable();
@@ -251,8 +393,8 @@ async function uploadFile(target, filename, buffer, mimetype) {
     readable.push(null);
 
     const fileMetadata = {
-        name: filename,
-        ...(folderId && folderId.toLowerCase() !== 'root' ? { parents: [folderId] } : {})
+        name: path.basename(filename),
+        ...(folderId && folderId.toLowerCase() !== 'root' && folderId.toLowerCase() !== 'all' ? { parents: [folderId] } : {})
     };
 
     const media = {
@@ -260,26 +402,37 @@ async function uploadFile(target, filename, buffer, mimetype) {
         body: readable
     };
 
-    const res = await drive.files.create({
-        requestBody: fileMetadata,
-        media: media,
-        fields: 'id, name, size'
-    });
+    try {
+        const res = await drive.files.create({
+            requestBody: fileMetadata,
+            media: media,
+            fields: 'id, name, size, webViewLink',
+            supportsAllDrives: true
+        });
 
-    return { bucket: target.bucket || 'root', key: filename, id: res.data.id };
+        return {
+            bucket: target?.bucket || 'root',
+            key: res.data.name || filename,
+            id: res.data.id,
+            size: res.data.size ? parseInt(res.data.size, 10) : buffer.length,
+            webViewLink: res.data.webViewLink
+        };
+    } catch (err) {
+        throw formatDriveError(err);
+    }
 }
 
 /**
  * Stream upload to Google Drive
  */
-async function uploadStream(target, filename, stream, mimetype) {
-    const drive = getDriveClient(target);
-    const folderId = (target.bucket || '').trim();
+async function uploadStream(target = {}, filename, stream, mimetype, options = {}) {
+    const { drive } = await getDriveClient(target, options);
+    const folderId = (options.folderId || target?.bucket || '').trim();
 
     // Stream to local cache simultaneously
     const localFilePath = path.join(CACHE_DIR, path.basename(filename));
     const fileWriteStream = fs.createWriteStream(localFilePath);
-    
+
     const passThrough = new PassThrough();
     stream.pipe(fileWriteStream);
     stream.pipe(passThrough);
@@ -289,12 +442,12 @@ async function uploadStream(target, filename, stream, mimetype) {
             fileWriteStream.on('finish', res);
             fileWriteStream.on('error', rej);
         });
-        return { bucket: target.bucket || 'root', key: filename };
+        return { bucket: target?.bucket || 'root', key: filename };
     }
 
     const fileMetadata = {
-        name: filename,
-        ...(folderId && folderId.toLowerCase() !== 'root' ? { parents: [folderId] } : {})
+        name: path.basename(filename),
+        ...(folderId && folderId.toLowerCase() !== 'root' && folderId.toLowerCase() !== 'all' ? { parents: [folderId] } : {})
     };
 
     const media = {
@@ -302,31 +455,141 @@ async function uploadStream(target, filename, stream, mimetype) {
         body: passThrough
     };
 
-    const res = await drive.files.create({
-        requestBody: fileMetadata,
-        media: media,
-        fields: 'id, name'
-    });
+    try {
+        const res = await drive.files.create({
+            requestBody: fileMetadata,
+            media: media,
+            fields: 'id, name',
+            supportsAllDrives: true
+        });
 
-    return { bucket: target.bucket || 'root', key: filename, id: res.data.id };
+        return { bucket: target?.bucket || 'root', key: filename, id: res.data.id };
+    } catch (err) {
+        throw formatDriveError(err);
+    }
+}
+
+function getWorkspaceExportSpec(mimeType, originalName, preferText = false) {
+    const base = originalName || 'google_file';
+    if (mimeType === 'application/vnd.google-apps.document') {
+        if (preferText) {
+            return { exportMime: 'text/plain', filename: base.endsWith('.txt') ? base : `${base}.txt` };
+        }
+        return { exportMime: 'application/pdf', filename: base.endsWith('.pdf') ? base : `${base}.pdf` };
+    }
+    if (mimeType === 'application/vnd.google-apps.spreadsheet') {
+        return { exportMime: 'text/csv', filename: base.endsWith('.csv') ? base : `${base}.csv` };
+    }
+    if (mimeType === 'application/vnd.google-apps.presentation') {
+        if (preferText) {
+            return { exportMime: 'text/plain', filename: base.endsWith('.txt') ? base : `${base}.txt` };
+        }
+        return { exportMime: 'application/pdf', filename: base.endsWith('.pdf') ? base : `${base}.pdf` };
+    }
+    return null;
+}
+
+async function resolveDriveFileMetadata(drive, target, filename, options = {}) {
+    if (options.fileId) {
+        const meta = await drive.files.get({
+            fileId: options.fileId,
+            fields: 'id, name, mimeType, size, webViewLink',
+            supportsAllDrives: true
+        });
+        return meta.data;
+    }
+
+    const baseName = path.basename(filename || '');
+    const safeName = baseName.replace(/'/g, "\\'");
+    const folderId = (options.folderId || target?.bucket || '').trim() || 'root';
+    let query = `name = '${safeName}' and trashed = false`;
+    if (folderId && folderId.toLowerCase() !== 'root' && folderId.toLowerCase() !== 'all') {
+        query += ` and '${folderId.replace(/'/g, "\\'")}' in parents`;
+    }
+
+    const listRes = await drive.files.list({
+        q: query,
+        fields: 'files(id, name, mimeType, size, webViewLink)',
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true
+    });
+    return listRes.data.files?.[0] || null;
+}
+
+/**
+ * Download a Google Drive file into an in-memory Buffer
+ */
+async function downloadFileBuffer(target = {}, filename = '', options = {}) {
+    const { drive } = await getDriveClient(target, options);
+    if (!drive) {
+        if (options.requireLive) {
+            throw new Error('Google Drive is not connected. Please connect your Google account first.');
+        }
+        initSampleFilesOnDisk();
+        const baseName = path.basename(filename || '');
+        const localCached = path.join(CACHE_DIR, baseName);
+        if (fs.existsSync(localCached)) {
+            return {
+                buffer: fs.readFileSync(localCached),
+                filename: baseName,
+                mimeType: 'application/octet-stream',
+                fileId: options.fileId || null
+            };
+        }
+        throw new Error(`File ${filename} not found in Google Drive cache or cloud.`);
+    }
+
+    try {
+        const file = await resolveDriveFileMetadata(drive, target, filename, options);
+        if (!file) {
+            throw new Error(`File '${filename || options.fileId}' not found in Google Drive.`);
+        }
+
+        const exportSpec = getWorkspaceExportSpec(file.mimeType, file.name, Boolean(options.preferText));
+        let res;
+        let outFilename = file.name;
+        let outMime = file.mimeType || 'application/octet-stream';
+
+        if (exportSpec) {
+            res = await drive.files.export(
+                { fileId: file.id, mimeType: exportSpec.exportMime },
+                { responseType: 'arraybuffer' }
+            );
+            outFilename = exportSpec.filename;
+            outMime = exportSpec.exportMime;
+        } else {
+            res = await drive.files.get(
+                { fileId: file.id, alt: 'media', supportsAllDrives: true },
+                { responseType: 'arraybuffer' }
+            );
+        }
+
+        const buffer = Buffer.from(res.data);
+        return {
+            buffer,
+            filename: outFilename,
+            mimeType: outMime,
+            fileId: file.id,
+            webViewLink: file.webViewLink
+        };
+    } catch (err) {
+        throw formatDriveError(err);
+    }
 }
 
 /**
  * Download a file from Google Drive to local destination
  */
-async function downloadFile(target, filename, destPath) {
-    const baseName = path.basename(filename);
+async function downloadFile(target = {}, filename, destPath, options = {}) {
+    const { drive } = await getDriveClient(target, options);
+    const baseName = path.basename(filename || '');
     const localCached = path.join(CACHE_DIR, baseName);
 
-    // If already in local cache and has content, copy to destPath
-    if (fs.existsSync(localCached) && fs.statSync(localCached).size > 0) {
-        fs.copyFileSync(localCached, destPath);
-        return;
-    }
-
-    const drive = getDriveClient(target);
     if (!drive) {
-        // Create fallback data if needed
+        if (fs.existsSync(localCached) && fs.statSync(localCached).size > 0) {
+            fs.copyFileSync(localCached, destPath);
+            return;
+        }
         initSampleFilesOnDisk();
         if (fs.existsSync(localCached)) {
             fs.copyFileSync(localCached, destPath);
@@ -335,74 +598,38 @@ async function downloadFile(target, filename, destPath) {
         throw new Error(`File ${filename} not found in Google Drive cache or cloud.`);
     }
 
-    // Find file in Google Drive
-    const folderId = (target.bucket || '').trim() || 'root';
-    let query = `name = '${baseName}' and trashed = false`;
-    if (folderId && folderId.toLowerCase() !== 'root') {
-        query += ` and '${folderId}' in parents`;
-    }
+    const { buffer } = await downloadFileBuffer(target, filename, options);
+    fs.writeFileSync(destPath, buffer);
 
-    const listRes = await drive.files.list({ q: query, fields: 'files(id, name, mimeType)' });
-    const file = listRes.data.files?.[0];
-
-    if (!file) {
-        if (fs.existsSync(localCached)) {
-            fs.copyFileSync(localCached, destPath);
-            return;
-        }
-        throw new Error(`File '${baseName}' not found in Google Drive folder.`);
-    }
-
-    const destStream = fs.createWriteStream(destPath);
-
-    // Handle Google Docs / Sheets export
-    if (file.mimeType === 'application/vnd.google-apps.spreadsheet') {
-        const res = await drive.files.export({ fileId: file.id, mimeType: 'text/csv' }, { responseType: 'stream' });
-        await new Promise((resolve, reject) => {
-            res.data.pipe(destStream).on('finish', resolve).on('error', reject);
-        });
-    } else if (file.mimeType === 'application/vnd.google-apps.document') {
-        const res = await drive.files.export({ fileId: file.id, mimeType: 'application/pdf' }, { responseType: 'stream' });
-        await new Promise((resolve, reject) => {
-            res.data.pipe(destStream).on('finish', resolve).on('error', reject);
-        });
-    } else {
-        const res = await drive.files.get({ fileId: file.id, alt: 'media' }, { responseType: 'stream' });
-        await new Promise((resolve, reject) => {
-            res.data.pipe(destStream).on('finish', resolve).on('error', reject);
-        });
-    }
-
-    // Save copy to cache
     try {
-        fs.copyFileSync(destPath, localCached);
-    } catch (e) {}
+        fs.writeFileSync(localCached, buffer);
+    } catch (_) {}
 }
 
 /**
  * Test connection to Google Drive
  */
-async function testConnection(config) {
-    const drive = getDriveClient({
-        access_key: config.credentials ? config.credentials.split(':')[0] : '',
-        secret_key: config.credentials ? config.credentials.split(':').slice(1).join(':') : '',
+async function testConnection(config = {}, options = {}) {
+    const creds = config.credentials || '';
+    const { drive } = await getDriveClient({
+        access_key: creds ? creds.split(':')[0] : '',
+        secret_key: creds ? creds.split(':').slice(1).join(':') : '',
         bucket: config.bucket
-    });
+    }, options);
 
     if (!drive) {
-        // Verified in simulation/demo mode
         return { success: true, mode: 'local_verified' };
     }
 
     try {
         const res = await drive.about.get({ fields: 'user, storageQuota' });
-        return { 
-            success: true, 
+        return {
+            success: true,
             user: res.data.user?.emailAddress || 'Authenticated User',
             quota: res.data.storageQuota
         };
     } catch (err) {
-        throw new Error(`Google Drive connection test failed: ${err.message}`);
+        throw formatDriveError(err);
     }
 }
 
@@ -424,6 +651,9 @@ module.exports = {
     uploadFile,
     uploadStream,
     downloadFile,
+    downloadFileBuffer,
+    getDriveClient,
+    getDriveStatusForUser,
     testConnection,
     getCachedFilePath,
     CACHE_DIR

@@ -42,6 +42,7 @@ const { handleNl2Sql } = require('./nl2sql');
 const { authenticate, isAdmin, loginLimiter, SECRET_KEY } = require('./middleware/auth');
 const { checkAccess } = require('./middleware/checkAccess');
 const gmailScanner = require('./services/gmail_invoice_scanner');
+const gdrive = require('./drivers/gdrive');
 
 // Initialize Control Plane Database (PostgreSQL / SQLite)
 db.initDatabase().then(async () => {
@@ -227,11 +228,14 @@ app.get('/api/auth/google', (req, res, next) => {
 app.get('/api/auth/google/callback', async (req, res, next) => {
     const gmailState = gmailScanner.parseGmailOAuthState(req.query.state);
     if (gmailState) {
+        const isDriveFlow = gmailState.purpose === 'gdrive_connect';
+        const errParam = isDriveFlow ? 'gdrive_error' : 'gmail_error';
+        const okParam = isDriveFlow ? 'gdrive_connected=1' : 'gmail_connected=1';
         if (req.query.error) {
-            return res.redirect(`/?gmail_error=${encodeURIComponent(req.query.error)}`);
+            return res.redirect(`/?${errParam}=${encodeURIComponent(req.query.error)}`);
         }
         if (!req.query.code) {
-            return res.redirect('/?gmail_error=missing_authorization_code');
+            return res.redirect(`/?${errParam}=missing_authorization_code`);
         }
         try {
             const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
@@ -241,10 +245,10 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
                 fallbackEmail: gmailState.email,
                 redirectUri
             });
-            return res.redirect('/?gmail_connected=1');
+            return res.redirect(`/?${okParam}`);
         } catch (err) {
-            console.error('[Gmail OAuth Callback Error]', err.message);
-            return res.redirect(`/?gmail_error=${encodeURIComponent(err.message)}`);
+            console.error('[Google OAuth Callback Error]', err.message);
+            return res.redirect(`/?${errParam}=${encodeURIComponent(err.message)}`);
         }
     }
     if (req.query.error) {
@@ -496,7 +500,10 @@ app.get('/api/targets', authenticate, async (req, res) => {
 app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, res) => {
     try {
         const { targetId } = req.params;
-        const files = await listFiles(targetId);
+        const files = await listFiles(targetId, {
+            userId: req.user.user_id,
+            redirectUri: gmailScanner.resolveOAuthRedirectUri(req)
+        });
         res.json({ success: true, files });
     } catch (err) {
         console.error(`❌ [FileScan-API] Error for ${req.params.targetId}:`, err.message);
@@ -526,7 +533,10 @@ app.get('/api/download/:targetId', authenticate, checkAccess('read'), async (req
         const tempFilePath = path.join(os.tmpdir(), `dl-${crypto.randomUUID()}-${path.basename(fileName)}`);
 
         // Download to local temp file
-        await downloadFile(targetId, fileName, tempFilePath);
+        await downloadFile(targetId, fileName, tempFilePath, {
+            userId: req.user.user_id,
+            redirectUri: gmailScanner.resolveOAuthRedirectUri(req)
+        });
 
         // Send the file and clean up afterwards
         res.download(tempFilePath, path.basename(fileName), (err) => {
@@ -820,11 +830,15 @@ app.post('/api/upload/:targetId', authenticate, checkAccess('write'), handleMult
                 if (!targetKey) return null;
 
                 let result;
+                const driveOpts = {
+                    userId: req.user.user_id,
+                    redirectUri: gmailScanner.resolveOAuthRedirectUri(req)
+                };
                 if ((file.size || 0) > 10 * 1024 * 1024) {
-                    result = await uploadStream(targetId, targetKey, fs.createReadStream(file.path), file.mimetype, file.size);
+                    result = await uploadStream(targetId, targetKey, fs.createReadStream(file.path), file.mimetype, file.size, driveOpts);
                 } else {
                     const buf = fs.readFileSync(file.path);
-                    result = await uploadFile(targetId, targetKey, buf, file.mimetype);
+                    result = await uploadFile(targetId, targetKey, buf, file.mimetype, driveOpts);
                 }
                 await _registerUploadedObjectInCatalog(targetId, result.key || targetKey, file.size || 0, nowIso);
                 return result;
@@ -1459,6 +1473,188 @@ app.delete('/api/gmail/invoices', authenticate, async (req, res) => {
     try {
         await gmailScanner.clearScannedInvoices(req.user.user_id);
         res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ── GOOGLE DRIVE FILES ACCESS & DOCUMENT ML ROUTES ─────────
+app.get('/api/gdrive/status', authenticate, async (req, res) => {
+    try {
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const status = await gdrive.getDriveStatusForUser(req.user.user_id, redirectUri);
+        res.json({ success: true, ...status });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gdrive/oauth/url', authenticate, async (req, res) => {
+    try {
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const { clientId, clientSecret } = req.body || {};
+        const url = await gmailScanner.buildGmailConnectUrl({
+            userId: req.user.user_id,
+            email: req.user.email,
+            tenantId: req.user.tenant_id || 'default',
+            redirectUri,
+            clientId,
+            clientSecret,
+            purpose: 'gdrive_connect'
+        });
+        if (!url) {
+            return res.json({
+                success: false,
+                configured: false,
+                redirectUri,
+                error: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server.'
+            });
+        }
+        res.json({ success: true, configured: true, url, redirectUri });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/gdrive/files', authenticate, async (req, res) => {
+    try {
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const { q = '', folderId = 'root', mimeFilter = 'all', pageSize = '100', demo = 'false' } = req.query || {};
+        const useDemo = String(demo).toLowerCase() === 'true';
+        const files = await gdrive.listFiles(
+            { bucket: folderId },
+            {
+                userId: req.user.user_id,
+                redirectUri,
+                q,
+                folderId,
+                mimeFilter,
+                pageSize,
+                requireLive: !useDemo
+            }
+        );
+        res.json({ success: true, mode: useDemo ? 'demo' : 'live', files });
+    } catch (err) {
+        const isAuthErr = /not connected|expired|revoked|permission|scope/i.test(err.message);
+        res.status(isAuthErr ? 400 : 500).json({
+            success: false,
+            needsAuth: isAuthErr,
+            error: err.message
+        });
+    }
+});
+
+app.get('/api/gdrive/download/:fileId', authenticate, async (req, res) => {
+    try {
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const { fileId } = req.params;
+        const { name = '' } = req.query || {};
+        const dl = await gdrive.downloadFileBuffer({}, name, {
+            userId: req.user.user_id,
+            redirectUri,
+            fileId,
+            preferText: false,
+            requireLive: true
+        });
+        const safeName = path.basename(dl.filename || 'drive_file').replace(/["\r\n]/g, '_');
+        res.setHeader('Content-Type', dl.mimeType || 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        res.send(dl.buffer);
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gdrive/upload', authenticate, upload.single('file'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ success: false, error: 'Please select a file to upload to Google Drive.' });
+        }
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const folderId = (req.body?.folderId || 'root').trim();
+        const result = await gdrive.uploadFile(
+            { bucket: folderId },
+            req.file.originalname,
+            req.file.buffer,
+            req.file.mimetype,
+            { userId: req.user.user_id, redirectUri, folderId, requireLive: true }
+        );
+        res.json({ success: true, file: result });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gdrive/analyze-ml', authenticate, async (req, res) => {
+    try {
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const tenantId = req.user.tenant_id || 'default';
+        const { fileId, filename, mimeType, files, onlyInvoices = false } = req.body || {};
+
+        const targetFiles = Array.isArray(files) && files.length > 0
+            ? files.slice(0, 10)
+            : (fileId ? [{ id: fileId, name: filename || fileId, mimeType }] : []);
+
+        if (targetFiles.length === 0) {
+            return res.status(400).json({ success: false, error: 'Select at least one Google Drive file to analyze.' });
+        }
+
+        const candidates = [];
+        const skipped = [];
+
+        for (const f of targetFiles) {
+            if (f.isFolder || f.mimeType === 'application/vnd.google-apps.folder') continue;
+            try {
+                const dl = await gdrive.downloadFileBuffer({}, f.name || f.id, {
+                    userId: req.user.user_id,
+                    redirectUri,
+                    fileId: f.id,
+                    preferText: true,
+                    requireLive: true
+                });
+                const extracted = await gmailScanner.extractTextFromBuffer(
+                    dl.buffer,
+                    dl.filename || f.name || 'drive_document.txt',
+                    dl.mimeType || f.mimeType || 'application/octet-stream',
+                    tenantId
+                );
+                if (extracted && extracted.text) {
+                    candidates.push({
+                        id: `gdrive_${f.id}`,
+                        emailSubject: dl.filename || f.name,
+                        sender: 'Google Drive',
+                        receivedAt: f.lastModified || new Date().toISOString(),
+                        sourceType: 'gdrive',
+                        filename: dl.filename || f.name,
+                        mimeType: dl.mimeType || f.mimeType,
+                        sizeBytes: dl.buffer.length,
+                        text: extracted.text,
+                        chunks: extracted.chunks || []
+                    });
+                }
+            } catch (fileErr) {
+                skipped.push({ id: f.id, name: f.name, reason: fileErr.message });
+            }
+        }
+
+        if (candidates.length === 0) {
+            const firstReason = skipped[0]?.reason || 'No extractable text found in the selected Google Drive file(s).';
+            return res.status(400).json({ success: false, error: firstReason, skipped });
+        }
+
+        const mlResult = await gmailScanner.analyzeDocumentsWithMl(candidates, {
+            userId: req.user.user_id,
+            tenantId,
+            onlyInvoices: Boolean(onlyInvoices)
+        });
+
+        res.json({
+            success: true,
+            analyzedCount: mlResult.invoices.length,
+            skippedNonInvoices: mlResult.skippedNonInvoices,
+            skippedUnsupported: skipped,
+            documents: mlResult.invoices
+        });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

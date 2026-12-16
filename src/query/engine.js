@@ -436,7 +436,7 @@ async function cacheRemoteParquetFiles(targetId, target, executableSql) {
                 fs.mkdirSync(path.dirname(localCachePath), { recursive: true });
                 _evictParquetCacheIfNeeded(expectedSize || 64 * 1024 * 1024, protectedPaths);
                 const dlStart = Date.now();
-                await downloadFile(targetId, objectKey, tmpPath);
+                await downloadFile(targetId, objectKey, tmpPath, { userId });
                 const dlStat = fs.statSync(tmpPath);
                 if (dlStat.size <= 0) {
                     throw new Error('Downloaded Parquet file is empty');
