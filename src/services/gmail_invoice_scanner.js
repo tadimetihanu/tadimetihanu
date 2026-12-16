@@ -916,12 +916,12 @@ async function scanGmailInvoices({
         let extractedAnyAttachment = false;
 
         for (const att of supportedAttachments) {
-            if (att.sizeBytes && att.sizeBytes > 15 * 1024 * 1024) {
+            if (att.sizeBytes && att.sizeBytes > 10 * 1024 * 1024) {
                 console.warn(`[Gmail Scanner] Skipping oversized attachment ${att.filename} (${att.sizeBytes} bytes)`);
                 continue;
             }
+            let buf = null;
             try {
-                let buf = null;
                 if (att.inlineData) {
                     buf = decodeBase64Url(att.inlineData);
                 } else if (att.attachmentId) {
@@ -934,7 +934,10 @@ async function scanGmailInvoices({
                 }
                 if (!buf || buf.length === 0) continue;
 
+                const bufSize = buf.length;
                 const extracted = await extractTextFromBuffer(buf, att.filename, att.mimeType, tenantId);
+                buf = null;
+                if (global.gc) { try { global.gc(); } catch (_) {} }
                 if (extracted && extracted.text) {
                     extractedAnyAttachment = true;
                     candidates.push({
@@ -947,12 +950,13 @@ async function scanGmailInvoices({
                         sourceType: 'attachment',
                         filename: att.filename,
                         mimeType: att.mimeType,
-                        sizeBytes: buf.length,
+                        sizeBytes: bufSize,
                         text: extracted.text,
                         chunks: extracted.chunks || []
                     });
                 }
             } catch (attErr) {
+                buf = null;
                 console.warn(`[Gmail Scanner] Skipping attachment ${att.filename} on ${msgMeta.id}: ${attErr.message}`);
             }
         }

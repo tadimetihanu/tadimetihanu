@@ -5827,7 +5827,11 @@ window.loadGoogleDriveFiles = async () => {
         window._gdriveListedFiles = files;
         renderGoogleDriveFilesTable(files);
     } catch (err) {
-        resultsBox.innerHTML = `<div style="color:#dc2626; padding:8px; font-size:0.78rem;">⚠️ ${escapeGmailHtml(err.message)}</div>`;
+        const isGatewayErr = /502|503|504/i.test(err.message || '');
+        resultsBox.innerHTML = `<div style="color:#dc2626; padding:8px; font-size:0.78rem; display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <span>⚠️ ${escapeGmailHtml(isGatewayErr ? 'Server is restarting or busy (HTTP 502). Click Retry in a few seconds.' : err.message)}</span>
+            <button type="button" class="btn btn-secondary" onclick="window.loadGoogleDriveFiles()" style="font-size:0.72rem; padding:4px 10px;">🔄 Retry</button>
+        </div>`;
     }
 };
 
@@ -5980,9 +5984,17 @@ window.analyzeGoogleDriveFileWithMl = async (fileId) => {
 };
 
 window.scanListedDriveFilesWithMl = async () => {
-    const candidates = (window._gdriveListedFiles || []).filter(f => !f.isFolder).slice(0, 10);
+    const docExtRe = /\.(pdf|docx|txt|md|csv|tsv|json|log|yaml|yml|xml|html|htm)$/i;
+    const candidates = (window._gdriveListedFiles || [])
+        .filter(f => !f.isFolder && (
+            f.isGoogleWorkspace ||
+            docExtRe.test(f.name || '') ||
+            (f.mimeType || '').includes('pdf') ||
+            (f.mimeType || '').startsWith('text/')
+        ))
+        .slice(0, 5);
     if (candidates.length === 0) {
-        if (typeof showToast === 'function') showToast('No non-folder Google Drive files listed to scan.', 'warning');
+        if (typeof showToast === 'function') showToast('No supported documents (PDF, DOCX, Google Docs/Sheets, TXT, CSV, JSON) in the current Drive view.', 'warning');
         return;
     }
     const inspector = document.getElementById('gdrive-ml-inspector');

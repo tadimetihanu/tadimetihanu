@@ -1602,47 +1602,71 @@ app.post('/api/gdrive/analyze-ml', authenticate, async (req, res) => {
         const { fileId, filename, mimeType, files, onlyInvoices = false } = req.body || {};
 
         const targetFiles = Array.isArray(files) && files.length > 0
-            ? files.slice(0, 10)
+            ? files.slice(0, 5)
             : (fileId ? [{ id: fileId, name: filename || fileId, mimeType }] : []);
 
         if (targetFiles.length === 0) {
             return res.status(400).json({ success: false, error: 'Select at least one Google Drive file to analyze.' });
         }
 
+        const supportedDocExts = new Set(['.pdf', '.docx', '.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml', '.xml', '.html', '.htm']);
+        const supportedWorkspaceMimes = new Set([
+            'application/vnd.google-apps.document',
+            'application/vnd.google-apps.spreadsheet',
+            'application/vnd.google-apps.presentation'
+        ]);
         const candidates = [];
         const skipped = [];
 
         for (const f of targetFiles) {
             if (f.isFolder || f.mimeType === 'application/vnd.google-apps.folder') continue;
+            const ext = path.extname(f.name || '').toLowerCase();
+            const mime = (f.mimeType || '').toLowerCase();
+            const isSupportedType = supportedWorkspaceMimes.has(mime) || supportedDocExts.has(ext) || mime === 'application/pdf' || mime.startsWith('text/');
+            if (!isSupportedType) {
+                skipped.push({ id: f.id, name: f.name, reason: `Unsupported file type (${f.mimeType || ext || 'binary'})` });
+                continue;
+            }
+            if (f.size && Number(f.size) > 10 * 1024 * 1024) {
+                skipped.push({ id: f.id, name: f.name, reason: 'File exceeds 10 MB limit for Document ML' });
+                continue;
+            }
+            let dl = null;
             try {
-                const dl = await gdrive.downloadFileBuffer({}, f.name || f.id, {
+                dl = await gdrive.downloadFileBuffer({}, f.name || f.id, {
                     userId: req.user.user_id,
                     redirectUri,
                     fileId: f.id,
                     preferText: true,
                     requireLive: true
                 });
+                const bufSize = dl.buffer.length;
                 const extracted = await gmailScanner.extractTextFromBuffer(
                     dl.buffer,
                     dl.filename || f.name || 'drive_document.txt',
                     dl.mimeType || f.mimeType || 'application/octet-stream',
                     tenantId
                 );
+                const outFilename = dl.filename || f.name;
+                const outMime = dl.mimeType || f.mimeType;
+                dl = null;
+                if (global.gc) { try { global.gc(); } catch (_) {} }
                 if (extracted && extracted.text) {
                     candidates.push({
                         id: `gdrive_${f.id}`,
-                        emailSubject: dl.filename || f.name,
+                        emailSubject: outFilename,
                         sender: 'Google Drive',
                         receivedAt: f.lastModified || new Date().toISOString(),
                         sourceType: 'gdrive',
-                        filename: dl.filename || f.name,
-                        mimeType: dl.mimeType || f.mimeType,
-                        sizeBytes: dl.buffer.length,
+                        filename: outFilename,
+                        mimeType: outMime,
+                        sizeBytes: bufSize,
                         text: extracted.text,
                         chunks: extracted.chunks || []
                     });
                 }
             } catch (fileErr) {
+                dl = null;
                 skipped.push({ id: f.id, name: f.name, reason: fileErr.message });
             }
         }
