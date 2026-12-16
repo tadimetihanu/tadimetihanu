@@ -225,10 +225,10 @@
                 
                 <div id="login-error" style="background:rgba(239,68,68,0.1); border-radius:8px; padding:10px; color:#f87171; font-size:0.8rem; margin-bottom:15px; border:1px solid rgba(239,68,68,0.2); display:none;"></div>
                 
-                <div style="display:flex; flex-direction:column; gap:15px;">
-                    <input type="email" id="login-email" placeholder="Email Address" value="admin@cloudobjectiq.com" style="background:#ffffff; border:1px solid var(--border); color:var(--text);">
-                    <input type="password" id="login-password" placeholder="Password" value="REDACTED_DEV_PASS" style="background:#ffffff; border:1px solid var(--border); color:var(--text);">
-                    <button id="login-btn" onclick="login()" style="background: #000000; color:white; font-weight:700; transition: 0.3s; margin-top: 10px; border:none; padding:12px; border-radius:8px; cursor:pointer;">Sign Into Data Lake 🚀</button>
+                <form onsubmit="event.preventDefault(); login();" style="display:flex; flex-direction:column; gap:15px;">
+                    <input type="email" id="login-email" placeholder="Email Address" autocomplete="email" required style="background:#ffffff; border:1px solid var(--border); color:var(--text);">
+                    <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" required style="background:#ffffff; border:1px solid var(--border); color:var(--text);">
+                    <button type="submit" id="login-btn" style="background: #000000; color:white; font-weight:700; transition: 0.3s; margin-top: 10px; border:none; padding:12px; border-radius:8px; cursor:pointer;">Sign Into Data Lake 🚀</button>
                     
                     <div style="text-align: center; margin: 20px 0 10px 0; position: relative;">
                         <hr style="border: none; border-top: 1px solid var(--border); position: absolute; width: 100%; top: 50%; z-index: 1;">
@@ -237,18 +237,32 @@
 
                     <div style="display: flex; gap: 10px; flex-direction: column;">
                         <a href="/api/auth/google" class="oauth-btn google-btn">
-                            <img src="https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg" alt="Google" style="width: 18px; height: 18px; margin-right: 10px;">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" style="width: 18px; height: 18px; margin-right: 10px; flex-shrink: 0;">
+                                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+                                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+                                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+                            </svg>
                             Continue with Google
                         </a>
                         <a href="/api/auth/microsoft" class="oauth-btn microsoft-btn">
-                            <img src="https://upload.wikimedia.org/wikipedia/commons/4/44/Microsoft_logo.svg" alt="Microsoft" style="width: 18px; height: 18px; margin-right: 10px;">
+                            <svg aria-hidden="true" viewBox="0 0 21 21" style="width: 18px; height: 18px; margin-right: 10px; flex-shrink: 0;">
+                                <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
+                                <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
+                                <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
+                                <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
+                            </svg>
                             Continue with Microsoft
                         </a>
                     </div>
-                </div>
+                </form>
                 
                 <div style="font-size:0.7rem; color:var(--text-muted); margin-top:30px; text-align:center; border-top:1px solid var(--border); padding-top:20px;">
-                    🏢 System Managed by <b>Datainseek Technologies</b>
+                    <div>🏢 System Managed by <b>Datainseek Technologies</b></div>
+                    <div style="margin-top:6px;">
+                        <a href="/privacy" style="color:var(--text-muted); text-decoration:underline; margin-right:10px;">Privacy Policy</a>
+                        <a href="/terms" style="color:var(--text-muted); text-decoration:underline;">Terms of Service</a>
+                    </div>
                 </div>
             </div>
         </div>

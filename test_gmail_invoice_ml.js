@@ -131,6 +131,12 @@ async function runEndToEndIntegration() {
             waitForHealth(`${NODE_URL}/health`, 30000)
         ]);
 
+        // Verify privacy & terms routes
+        const privacyRes = await fetch(`${NODE_URL}/privacy`);
+        assert.strictEqual(privacyRes.status, 200);
+        const termsRes = await fetch(`${NODE_URL}/terms`);
+        assert.strictEqual(termsRes.status, 200);
+
         // Verify unauthenticated request is rejected
         const unauthRes = await fetch(`${NODE_URL}/api/gmail/status`);
         assert.strictEqual(unauthRes.status, 401, 'Expected 401 for unauthenticated /api/gmail/status');

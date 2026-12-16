@@ -155,8 +155,10 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     // Standard secure CSP for production
-    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: *;");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:;");
     next();
 });
 
@@ -269,8 +271,16 @@ app.get('/api/auth/microsoft', (req, res, next) => {
 });
 app.get('/api/auth/microsoft/callback', passport.authenticate('microsoft', { failureRedirect: '/?error=auth_failed' }), (req, res) => handleOAuthLogin(req.user, res));
 
-// ── Health Check ─────────────────────────────────────────────
+// ── Health Check & Legal Pages ───────────────────────────────
 app.get('/health', (req, res) => res.status(200).send('Enterprise OK'));
+
+app.get('/privacy', (req, res) => {
+    res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Privacy Policy | CloudObjectIQ</title></head><body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#1e293b;"><h1>CloudObjectIQ Privacy Policy</h1><p>CloudObjectIQ is operated by Datainseek Technologies at <code>https://app.cloudobjectiq.com</code>.</p><p>When you connect Google Drive or Gmail (read-only), OAuth tokens are encrypted at rest and used solely to list, download, or analyze files and invoice emails you explicitly request within your authenticated session. CloudObjectIQ does not sell user data or use Gmail/Drive contents for advertising or unrelated model training.</p><p>You may disconnect Google access or delete scanned invoice records at any time inside the application. Contact: <code>admin@cloudobjectiq.com</code>.</p><p><a href="/">Back to CloudObjectIQ</a></p></body></html>`);
+});
+
+app.get('/terms', (req, res) => {
+    res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Terms of Service | CloudObjectIQ</title></head><body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#1e293b;"><h1>CloudObjectIQ Terms of Service</h1><p>CloudObjectIQ is an enterprise data lakehouse, SQL analytics, and Document ML platform operated by Datainseek Technologies.</p><p>Access is restricted to authorized users and connected storage/email accounts owned or administered by your organization.</p><p><a href="/">Back to CloudObjectIQ</a></p></body></html>`);
+});
 
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
     const { email, password } = req.body;
