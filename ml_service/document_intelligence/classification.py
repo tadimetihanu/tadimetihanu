@@ -30,7 +30,10 @@ CATEGORY_PATTERNS = {
     "Invoices": [
         r"\btax invoice\b", r"\binvoice\b", r"\bbill to\b", r"\bremit to\b", r"\bdue date\b",
         r"\bsubtotal\b", r"\btotal amount due\b", r"\btotal due\b", r"\btax id\b", r"\bgstin\b",
-        r"\bpayment terms\b", r"\bitemized charges\b", r"\bvat #", r"\binvoice number\b"
+        r"\bpayment terms\b", r"\bitemized charges\b", r"\bvat #", r"\binvoice number\b",
+        r"\bpayment receipt\b", r"\breceipt\b", r"\bpayment confirmation\b", r"\bpayment successful\b",
+        r"\border confirmation\b", r"\bbilling statement\b", r"\bamount paid\b", r"\btotal paid\b",
+        r"\bpaid to\b", r"\btransaction id\b", r"\border id\b", r"\butr\b", r"\bcgst\b", r"\bsgst\b", r"\bigst\b"
     ],
     "Contracts": [
         r"\bmaster services agreement\b", r"\bsupplier services agreement\b", r"\bservices agreement\b",

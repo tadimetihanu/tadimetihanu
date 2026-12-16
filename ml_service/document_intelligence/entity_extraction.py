@@ -22,7 +22,7 @@ STANDARD_ENTITY_TYPES = [
 
 REGEX_ENTITY_PATTERNS = {
     "INVOICE_NUMBER": [
-        r"(?i)\b(?:invoice|inv)(?:\s*(?:no|number|#))?[:\s]*([A-Z0-9\-_]{4,20})\b",
+        r"(?i)\b(?:invoice|inv|receipt|order)(?:\s*(?:no|number|id|#))?[:\s#]*([A-Z0-9][A-Z0-9\-_]{3,24})\b",
         r"\bINV-[0-9]{4,10}\b"
     ],
     "CONTRACT_ID": [
@@ -35,8 +35,8 @@ REGEX_ENTITY_PATTERNS = {
         r"\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b"
     ],
     "CURRENCY_AMOUNT": [
-        r"(?:\$|€|£|¥|USD|EUR|GBP)\s*[\d,]+(?:\.\d{2})?\b",
-        r"\b[\d,]+(?:\.\d{2})\s*(?:USD|EUR|GBP|CAD|AUD)\b"
+        r"(?:\$|€|£|¥|₹|USD|EUR|GBP|INR|Rs\.?)\s*[\d,]+(?:\.\d{1,2})?\b",
+        r"\b[\d,]+(?:\.\d{1,2})?\s*(?:USD|EUR|GBP|CAD|AUD|INR)\b"
     ],
     "EMAIL": [
         r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,7}\b"

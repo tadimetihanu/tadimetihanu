@@ -5519,7 +5519,12 @@ function renderGmailInvoicesTable(invoices, summaryMeta = null) {
         const elAnom = document.getElementById('gmail-kpi-anomalies');
         if (elEmails) elEmails.textContent = String(emailsCount);
         if (elInv) elInv.textContent = String(list.length);
-        if (elTotal) elTotal.textContent = '$' + Number(totalBilled || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (elTotal) {
+            const currencies = new Set(list.filter(i => i.total_amount !== null && i.total_amount !== undefined).map(i => i.currency || 'USD'));
+            const sym = currencies.size === 1 && currencies.has('INR') ? '₹' : (currencies.size <= 1 ? '$' : '');
+            const suffix = currencies.size > 1 ? ' (Mixed)' : '';
+            elTotal.textContent = sym + Number(totalBilled || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + suffix;
+        }
         if (elAnom) elAnom.textContent = String(anomalies);
     }
 
@@ -5527,13 +5532,17 @@ function renderGmailInvoicesTable(invoices, summaryMeta = null) {
         toolbar.style.display = list.length > 0 ? 'flex' : 'none';
         const sub = document.getElementById('gmail-batch-subtitle');
         if (sub && summaryMeta) {
-            sub.textContent = `${summaryMeta.mode === 'demo' ? '🧪 Demo Inbox' : '📧 ' + (summaryMeta.gmailEmail || 'Gmail')} • ${summaryMeta.invoicesDetected} Invoices (${summaryMeta.skippedNonInvoices || 0} non-invoice emails filtered)`;
+            const moreText = summaryMeta.hasMore ? ' • More in Gmail (increase Max emails)' : '';
+            sub.textContent = `${summaryMeta.mode === 'demo' ? '🧪 Demo Inbox' : '📧 ' + (summaryMeta.gmailEmail || 'Gmail')} • ${summaryMeta.invoicesDetected} Invoices (${summaryMeta.skippedNonInvoices || 0} non-invoice emails filtered${moreText})`;
         }
     }
 
     if (!resultsBox) return;
     if (list.length === 0) {
-        resultsBox.innerHTML = '<div style="font-size:0.78rem; color:#64748b;">No invoice documents found for the current query.</div>';
+        const skippedMsg = summaryMeta?.skippedNonInvoices
+            ? ` (${summaryMeta.emailsScanned} emails matched Gmail search, ${summaryMeta.skippedNonInvoices} filtered out by ML Invoice filter — uncheck "ML-filter Invoices only" to view all.)`
+            : '';
+        resultsBox.innerHTML = `<div style="font-size:0.78rem; color:#64748b;">No invoice documents found for the current query.${escapeGmailHtml(skippedMsg)}</div>`;
         return;
     }
 

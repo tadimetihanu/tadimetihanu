@@ -20,7 +20,7 @@ const SUPPORTED_ATTACHMENT_EXTS = new Set([
     '.pdf', '.docx', '.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml', '.xml', '.html', '.htm'
 ]);
 
-const DEFAULT_GMAIL_QUERY = '(invoice OR receipt OR billing OR statement OR "amount due" OR "tax invoice")';
+const DEFAULT_GMAIL_QUERY = '(invoice OR receipt OR billing OR statement OR "amount due" OR "tax invoice" OR "payment confirmation" OR "payment successful" OR "order confirmation" OR "amount paid")';
 
 function isConfiguredSecret(val, placeholders = []) {
     if (!val || typeof val !== 'string') return false;
@@ -385,8 +385,12 @@ function extractPartsFromPayload(payload) {
     walk(payload);
     const plainText = plainChunks.join('\n\n').trim();
     const htmlText = htmlToPlainText(htmlChunks.join('\n\n'));
+    // Prefer HTML-extracted text when text/plain is missing or just a short stub ("View in browser")
+    const bodyText = (htmlText && htmlText.length > plainText.length * 1.3)
+        ? htmlText
+        : (plainText || htmlText || '');
     return {
-        bodyText: plainText || htmlText || '',
+        bodyText,
         attachments
     };
 }
@@ -474,7 +478,8 @@ function normalizeDateToIso(rawDate) {
 function parseCurrencyValue(rawAmount) {
     if (!rawAmount || typeof rawAmount !== 'string') return { amount: null, currency: 'USD' };
     let currency = 'USD';
-    if (rawAmount.includes('€') || /\bEUR\b/i.test(rawAmount)) currency = 'EUR';
+    if (rawAmount.includes('₹') || /\b(?:INR|Rs\.?)\b/i.test(rawAmount)) currency = 'INR';
+    else if (rawAmount.includes('€') || /\bEUR\b/i.test(rawAmount)) currency = 'EUR';
     else if (rawAmount.includes('£') || /\bGBP\b/i.test(rawAmount)) currency = 'GBP';
     else if (rawAmount.includes('¥')) currency = 'JPY';
     else if (/\bCAD\b/i.test(rawAmount)) currency = 'CAD';
@@ -496,16 +501,16 @@ function parseStructuredInvoiceFields(text, entities = [], emailMeta = {}) {
         byType[t].push(ent.entity_value);
     }
 
-    // Invoice Number
+    // Invoice / Receipt / Order Number
     let invoiceNumber = byType.INVOICE_NUMBER?.[0] || null;
     if (!invoiceNumber) {
-        const invMatch = text.match(/\b(?:invoice|inv)(?:\s*(?:no|number|#))?[:\s#-]*([A-Z0-9][A-Z0-9\-_]{2,20})\b/i);
+        const invMatch = text.match(/\b(?:invoice|inv|receipt|order|transaction)(?:\s*(?:no|number|id|#))?[:\s#-]*([A-Z0-9][A-Z0-9\-_]{2,24})\b/i);
         if (invMatch) invoiceNumber = invMatch[1];
     }
 
-    // Vendor Name
+    // Vendor Name (prefer explicit label, else Company NER unless it matches customer, else email From)
     let vendorName = null;
-    const vendorMatch = text.match(/(?:vendor|from|prepared by|billed by|supplier)[:\s]+([^\n\r]+)/i);
+    const vendorMatch = text.match(/(?:vendor|paid to|merchant|prepared by|billed by|supplier)[:\s]+([^\n\r]+)/i);
     if (vendorMatch) {
         vendorName = vendorMatch[1].trim().slice(0, 100);
     } else if (byType.COMPANY?.length) {
@@ -521,10 +526,10 @@ function parseStructuredInvoiceFields(text, entities = [], emailMeta = {}) {
         if (custMatch) customerName = custMatch[1].trim().slice(0, 100);
     }
 
-    // Total Amount: prefer line mentioning Total Amount / Total Due / Amount Due / Grand Total
+    // Total Amount: prefer line mentioning Total Amount / Total Due / Amount Paid / Order Total / Grand Total
     let totalAmount = null;
     let currency = 'USD';
-    const totalLineMatch = text.match(/(?:total\s*amount\s*due|total\s*due|amount\s*due|grand\s*total|total\s*amount|balance\s*due|total)[:\s]*((?:\$|€|£|¥|USD|EUR|GBP)?\s*[\d,]+(?:\.\d{2})?(?:\s*(?:USD|EUR|GBP|CAD|AUD))?)/i);
+    const totalLineMatch = text.match(/(?:total\s*amount\s*due|total\s*due|amount\s*due|amount\s*paid|total\s*paid|paid\s*amount|order\s*total|grand\s*total|total\s*amount|balance\s*due|total)[:\s]*((?:\$|€|£|¥|₹|USD|EUR|GBP|INR|Rs\.?)?\s*[\d,]+(?:\.\d{1,2})?(?:\s*(?:USD|EUR|GBP|CAD|AUD|INR))?)/i);
     if (totalLineMatch && totalLineMatch[1]) {
         const parsed = parseCurrencyValue(totalLineMatch[1]);
         if (parsed.amount !== null) {
@@ -547,7 +552,7 @@ function parseStructuredInvoiceFields(text, entities = [], emailMeta = {}) {
     // Dates: explicitly check Invoice Date and Due Date labels first
     let invoiceDate = null;
     let dueDate = null;
-    const invDateMatch = text.match(/(?:invoice\s*date|issue\s*date|billed\s*on|date)[:\s]+([A-Za-z]+\s+\d{1,2},\s+\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})/i);
+    const invDateMatch = text.match(/(?:invoice\s*date|issue\s*date|payment\s*date|order\s*date|billed\s*on|date)[:\s]+([A-Za-z]+\s+\d{1,2},\s+\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})/i);
     if (invDateMatch) invoiceDate = normalizeDateToIso(invDateMatch[1]);
 
     const dueDateMatch = text.match(/(?:due\s*date|payment\s*due|pay\s*by)[:\s]+([A-Za-z]+\s+\d{1,2},\s+\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})/i);
@@ -577,7 +582,7 @@ function parseStructuredInvoiceFields(text, entities = [], emailMeta = {}) {
 
 function isInvoiceLikeText(text, subject = '', filename = '') {
     const combined = `${subject}\n${filename}\n${text}`.toLowerCase();
-    return /\b(invoice|tax invoice|amount due|total due|bill to|remit to|subtotal|payment terms|inv-\d+|receipt)\b/.test(combined);
+    return /\b(invoice|tax invoice|amount due|total due|amount paid|total paid|bill to|remit to|subtotal|payment terms|inv-\d+|receipt|payment confirmation|payment successful|order confirmation|billing statement|paid to|transaction id|utr|cgst|sgst|igst|gstin)\b/.test(combined) || /₹\s*[\d,]+/.test(combined);
 }
 
 async function upsertScannedInvoice(record) {
@@ -637,66 +642,63 @@ async function upsertScannedInvoice(record) {
     }
 }
 
-async function analyzeDocumentsWithMl(candidates, { userId = 'system', tenantId = 'default', onlyInvoices = false } = {}) {
-    const processed = [];
-    let skippedNonInvoices = 0;
+async function processSingleCandidateWithMl(cand, { userId, tenantId, onlyInvoices }) {
+    const text = stripNullBytes(cand.text || '').trim();
+    if (!text) return { skipped: false, item: null };
 
-    for (const cand of candidates) {
-        const text = stripNullBytes(cand.text || '').trim();
-        if (!text) continue;
+    const docId = cand.id;
+    const classifyRes = await forwardToMlService('/api/ml/document/classify', 'POST', {
+        tenant_id: tenantId,
+        document_id: docId,
+        text,
+        chunks: cand.chunks || [],
+        multi_label: true
+    }, tenantId);
 
-        const docId = cand.id;
-        const classifyRes = await forwardToMlService('/api/ml/document/classify', 'POST', {
+    if (!classifyRes.ok) {
+        throw new Error(classifyRes.error || classifyRes.data?.detail || 'Document ML classification service unavailable');
+    }
+
+    const primaryCat = classifyRes.data?.primary_category || 'Other';
+    const multiCats = classifyRes.data?.multi_label_categories || [];
+    const confScore = Number(classifyRes.data?.confidence_score || 0);
+    const matchesInvoice =
+        primaryCat === 'Invoices' ||
+        multiCats.includes('Invoices') ||
+        isInvoiceLikeText(text, cand.emailSubject, cand.filename);
+
+    if (onlyInvoices && !matchesInvoice) {
+        return { skipped: true, item: null };
+    }
+
+    const [nerRes, sumRes] = await Promise.all([
+        forwardToMlService('/api/ml/document/extract-entities', 'POST', {
             tenant_id: tenantId,
             document_id: docId,
             text,
             chunks: cand.chunks || [],
-            multi_label: true
-        }, tenantId);
+            index_to_opensearch: false
+        }, tenantId),
+        forwardToMlService('/api/ml/document/summarize', 'POST', {
+            tenant_id: tenantId,
+            document_id: docId,
+            text,
+            chunks: cand.chunks || [],
+            summary_type: 'executive',
+            max_length_words: 90
+        }, tenantId)
+    ]);
 
-        if (!classifyRes.ok) {
-            throw new Error(classifyRes.error || classifyRes.data?.detail || 'Document ML classification service unavailable');
-        }
+    const entities = nerRes.ok ? (nerRes.data?.entities || []) : [];
+    const summaryText = sumRes.ok ? (sumRes.data?.summary || '') : '';
+    const fields = parseStructuredInvoiceFields(text, entities, {
+        sender: cand.sender,
+        subject: cand.emailSubject
+    });
 
-        const primaryCat = classifyRes.data?.primary_category || 'Other';
-        const multiCats = classifyRes.data?.multi_label_categories || [];
-        const confScore = Number(classifyRes.data?.confidence_score || 0);
-        const matchesInvoice =
-            primaryCat === 'Invoices' ||
-            multiCats.includes('Invoices') ||
-            isInvoiceLikeText(text, cand.emailSubject, cand.filename);
-
-        if (onlyInvoices && !matchesInvoice) {
-            skippedNonInvoices++;
-            continue;
-        }
-
-        const [nerRes, sumRes] = await Promise.all([
-            forwardToMlService('/api/ml/document/extract-entities', 'POST', {
-                tenant_id: tenantId,
-                document_id: docId,
-                text,
-                chunks: cand.chunks || [],
-                index_to_opensearch: false
-            }, tenantId),
-            forwardToMlService('/api/ml/document/summarize', 'POST', {
-                tenant_id: tenantId,
-                document_id: docId,
-                text,
-                chunks: cand.chunks || [],
-                summary_type: 'executive',
-                max_length_words: 90
-            }, tenantId)
-        ]);
-
-        const entities = nerRes.ok ? (nerRes.data?.entities || []) : [];
-        const summaryText = sumRes.ok ? (sumRes.data?.summary || '') : '';
-        const fields = parseStructuredInvoiceFields(text, entities, {
-            sender: cand.sender,
-            subject: cand.emailSubject
-        });
-
-        processed.push({
+    return {
+        skipped: false,
+        item: {
             id: docId,
             user_id: userId,
             tenant_id: tenantId,
@@ -729,7 +731,24 @@ async function analyzeDocumentsWithMl(candidates, { userId = 'system', tenantId 
             anomaly_explanation: '',
             indicators: [],
             indicators_json: '[]'
-        });
+        }
+    };
+}
+
+async function analyzeDocumentsWithMl(candidates, { userId = 'system', tenantId = 'default', onlyInvoices = false } = {}) {
+    const processed = [];
+    let skippedNonInvoices = 0;
+
+    const ML_CONCURRENCY = 4;
+    for (let i = 0; i < candidates.length; i += ML_CONCURRENCY) {
+        const batch = candidates.slice(i, i + ML_CONCURRENCY);
+        const results = await Promise.all(
+            batch.map(cand => processSingleCandidateWithMl(cand, { userId, tenantId, onlyInvoices }))
+        );
+        for (const r of results) {
+            if (r.skipped) skippedNonInvoices++;
+            else if (r.item) processed.push(r.item);
+        }
     }
 
     if (processed.length > 0) {
@@ -838,12 +857,12 @@ async function scanGmailInvoices({
     userId,
     tenantId = 'default',
     query = DEFAULT_GMAIL_QUERY,
-    maxResults = 15,
+    maxResults = 25,
     onlyInvoices = true,
     useDemo = false,
     redirectUri
 }) {
-    const safeMax = Math.min(Math.max(parseInt(maxResults, 10) || 15, 1), 50);
+    const safeMax = Math.min(Math.max(parseInt(maxResults, 10) || 25, 1), 100);
     const searchQuery = (query || DEFAULT_GMAIL_QUERY).trim();
 
     if (useDemo) {
@@ -893,90 +912,104 @@ async function scanGmailInvoices({
     });
 
     const messages = listRes.data?.messages || [];
+    const hasMore = Boolean(listRes.data?.nextPageToken);
     const candidates = [];
 
-    for (const msgMeta of messages) {
-        const msgRes = await gmail.users.messages.get({
-            userId: 'me',
-            id: msgMeta.id,
-            format: 'full'
-        });
+    const FETCH_CONCURRENCY = 5;
+    for (let i = 0; i < messages.length; i += FETCH_CONCURRENCY) {
+        const msgSlice = messages.slice(i, i + FETCH_CONCURRENCY);
+        const msgResponses = await Promise.all(
+            msgSlice.map(msgMeta =>
+                gmail.users.messages.get({
+                    userId: 'me',
+                    id: msgMeta.id,
+                    format: 'full'
+                }).catch(() => null)
+            )
+        );
 
-        const msg = msgRes.data || {};
-        const headers = msg.payload?.headers || [];
-        const subject = getHeaderValue(headers, 'Subject') || '(No Subject)';
-        const sender = getHeaderValue(headers, 'From') || 'Unknown Sender';
-        const dateHeader = getHeaderValue(headers, 'Date');
-        const receivedAt = dateHeader
-            ? (normalizeDateToIso(dateHeader) || new Date(Number(msg.internalDate || Date.now())).toISOString())
-            : new Date(Number(msg.internalDate || Date.now())).toISOString();
+        for (let j = 0; j < msgSlice.length; j++) {
+            const msgMeta = msgSlice[j];
+            const msgRes = msgResponses[j];
+            if (!msgRes) continue;
 
-        const { bodyText, attachments } = extractPartsFromPayload(msg.payload);
-        const supportedAttachments = attachments.filter(a => a.isSupported);
-        let extractedAnyAttachment = false;
+            const msg = msgRes.data || {};
+            const headers = msg.payload?.headers || [];
+            const subject = getHeaderValue(headers, 'Subject') || '(No Subject)';
+            const sender = getHeaderValue(headers, 'From') || 'Unknown Sender';
+            const dateHeader = getHeaderValue(headers, 'Date');
+            const receivedAt = dateHeader
+                ? (normalizeDateToIso(dateHeader) || new Date(Number(msg.internalDate || Date.now())).toISOString())
+                : new Date(Number(msg.internalDate || Date.now())).toISOString();
 
-        for (const att of supportedAttachments) {
-            if (att.sizeBytes && att.sizeBytes > 10 * 1024 * 1024) {
-                console.warn(`[Gmail Scanner] Skipping oversized attachment ${att.filename} (${att.sizeBytes} bytes)`);
-                continue;
-            }
-            let buf = null;
-            try {
-                if (att.inlineData) {
-                    buf = decodeBase64Url(att.inlineData);
-                } else if (att.attachmentId) {
-                    const attRes = await gmail.users.messages.attachments.get({
-                        userId: 'me',
-                        messageId: msgMeta.id,
-                        id: att.attachmentId
-                    });
-                    buf = decodeBase64Url(attRes.data?.data || '');
+            const { bodyText: rawBodyText, attachments } = extractPartsFromPayload(msg.payload);
+            const bodyText = rawBodyText || stripNullBytes(msg.snippet || '');
+            const supportedAttachments = attachments.filter(a => a.isSupported);
+            let extractedAnyAttachment = false;
+
+            for (const att of supportedAttachments) {
+                if (att.sizeBytes && att.sizeBytes > 10 * 1024 * 1024) {
+                    console.warn(`[Gmail Scanner] Skipping oversized attachment ${att.filename} (${att.sizeBytes} bytes)`);
+                    continue;
                 }
-                if (!buf || buf.length === 0) continue;
+                let buf = null;
+                try {
+                    if (att.inlineData) {
+                        buf = decodeBase64Url(att.inlineData);
+                    } else if (att.attachmentId) {
+                        const attRes = await gmail.users.messages.attachments.get({
+                            userId: 'me',
+                            messageId: msgMeta.id,
+                            id: att.attachmentId
+                        });
+                        buf = decodeBase64Url(attRes.data?.data || '');
+                    }
+                    if (!buf || buf.length === 0) continue;
 
-                const bufSize = buf.length;
-                const extracted = await extractTextFromBuffer(buf, att.filename, att.mimeType, tenantId);
-                buf = null;
-                if (global.gc) { try { global.gc(); } catch (_) {} }
-                if (extracted && extracted.text) {
-                    extractedAnyAttachment = true;
-                    candidates.push({
-                        id: `gmail_${crypto.createHash('sha1').update(`${userId}:${msgMeta.id}:${att.filename}`).digest('hex').slice(0, 16)}`,
-                        gmailMessageId: msgMeta.id,
-                        attachmentId: att.attachmentId,
-                        emailSubject: subject,
-                        sender,
-                        receivedAt,
-                        sourceType: 'attachment',
-                        filename: att.filename,
-                        mimeType: att.mimeType,
-                        sizeBytes: bufSize,
-                        text: extracted.text,
-                        chunks: extracted.chunks || []
-                    });
+                    const bufSize = buf.length;
+                    const extracted = await extractTextFromBuffer(buf, att.filename, att.mimeType, tenantId);
+                    buf = null;
+                    if (global.gc) { try { global.gc(); } catch (_) {} }
+                    if (extracted && extracted.text) {
+                        extractedAnyAttachment = true;
+                        candidates.push({
+                            id: `gmail_${crypto.createHash('sha1').update(`${userId}:${msgMeta.id}:${att.filename}`).digest('hex').slice(0, 16)}`,
+                            gmailMessageId: msgMeta.id,
+                            attachmentId: att.attachmentId,
+                            emailSubject: subject,
+                            sender,
+                            receivedAt,
+                            sourceType: 'attachment',
+                            filename: att.filename,
+                            mimeType: att.mimeType,
+                            sizeBytes: bufSize,
+                            text: extracted.text,
+                            chunks: extracted.chunks || []
+                        });
+                    }
+                } catch (attErr) {
+                    buf = null;
+                    console.warn(`[Gmail Scanner] Skipping attachment ${att.filename} on ${msgMeta.id}: ${attErr.message}`);
                 }
-            } catch (attErr) {
-                buf = null;
-                console.warn(`[Gmail Scanner] Skipping attachment ${att.filename} on ${msgMeta.id}: ${attErr.message}`);
             }
-        }
 
-        if (!extractedAnyAttachment && bodyText && bodyText.length >= 20) {
-            const fullBody = `Subject: ${subject}\nFrom: ${sender}\nDate: ${receivedAt}\n\n${bodyText}`;
-            candidates.push({
-                id: `gmail_${crypto.createHash('sha1').update(`${userId}:${msgMeta.id}:body`).digest('hex').slice(0, 16)}`,
-                gmailMessageId: msgMeta.id,
-                attachmentId: null,
-                emailSubject: subject,
-                sender,
-                receivedAt,
-                sourceType: 'email_body',
-                filename: `${subject.slice(0, 48).replace(/[^a-zA-Z0-9._-]+/g, '_') || msgMeta.id}.txt`,
-                mimeType: 'text/plain',
-                sizeBytes: Buffer.byteLength(fullBody, 'utf8'),
-                text: fullBody,
-                chunks: [{ chunk_id: 'page_1', page_number: 1, text: fullBody }]
-            });
+            if (!extractedAnyAttachment && bodyText && bodyText.length >= 15) {
+                const fullBody = `Subject: ${subject}\nFrom: ${sender}\nDate: ${receivedAt}\n\n${bodyText}`;
+                candidates.push({
+                    id: `gmail_${crypto.createHash('sha1').update(`${userId}:${msgMeta.id}:body`).digest('hex').slice(0, 16)}`,
+                    gmailMessageId: msgMeta.id,
+                    attachmentId: null,
+                    emailSubject: subject,
+                    sender,
+                    receivedAt,
+                    sourceType: 'email_body',
+                    filename: `${subject.slice(0, 48).replace(/[^a-zA-Z0-9._-]+/g, '_') || msgMeta.id}.txt`,
+                    mimeType: 'text/plain',
+                    sizeBytes: Buffer.byteLength(fullBody, 'utf8'),
+                    text: fullBody,
+                    chunks: [{ chunk_id: 'page_1', page_number: 1, text: fullBody }]
+                });
+            }
         }
     }
 
@@ -995,6 +1028,7 @@ async function scanGmailInvoices({
         gmailEmail: connection.gmailEmail || 'Connected Gmail',
         query: searchQuery,
         emailsScanned: messages.length,
+        hasMore,
         candidatesEvaluated: candidates.length,
         invoicesDetected: invoices.length,
         skippedNonInvoices,

@@ -2051,18 +2051,18 @@ Tax ID: 12-3456789</textarea>
                         <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
                             <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
                                 <span style="font-size:0.72rem; font-weight:700; color:#64748b;">Search Presets:</span>
-                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('(invoice OR receipt OR billing OR statement OR &quot;amount due&quot; OR &quot;tax invoice&quot;)')" style="font-size:0.7rem; padding:2px 8px;">All Invoices &amp; Receipts</button>
-                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('has:attachment filename:pdf (invoice OR billing OR statement)')" style="font-size:0.7rem; padding:2px 8px;">PDF Invoice Attachments</button>
-                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('newer_than:30d (invoice OR receipt OR payment)')" style="font-size:0.7rem; padding:2px 8px;">Last 30 Days</button>
-                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('is:unread (invoice OR receipt OR billing)')" style="font-size:0.7rem; padding:2px 8px;">Unread Invoices</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('(invoice OR receipt OR billing OR statement OR &quot;amount due&quot; OR &quot;tax invoice&quot; OR &quot;payment confirmation&quot; OR &quot;payment successful&quot; OR &quot;order confirmation&quot; OR &quot;amount paid&quot;)')" style="font-size:0.7rem; padding:2px 8px;">All Invoices &amp; Receipts</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('has:attachment filename:pdf (invoice OR receipt OR billing OR statement)')" style="font-size:0.7rem; padding:2px 8px;">PDF Attachments</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('newer_than:90d (invoice OR receipt OR payment OR billing OR order)')" style="font-size:0.7rem; padding:2px 8px;">Last 90 Days</button>
+                                <button type="button" class="btn btn-secondary" onclick="window.setGmailQueryPreset('is:unread (invoice OR receipt OR billing OR payment)')" style="font-size:0.7rem; padding:2px 8px;">Unread Invoices</button>
                             </div>
                             <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                                <input type="text" id="gmail-scan-query" value='(invoice OR receipt OR billing OR statement OR "amount due" OR "tax invoice")' placeholder="Gmail search query (e.g. has:attachment invoice)" style="flex:1; min-width:240px; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.76rem; font-family:monospace;">
+                                <input type="text" id="gmail-scan-query" value='(invoice OR receipt OR billing OR statement OR "amount due" OR "tax invoice" OR "payment confirmation" OR "payment successful" OR "order confirmation" OR "amount paid")' placeholder="Gmail search query (e.g. has:attachment invoice)" style="flex:1; min-width:240px; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.76rem; font-family:monospace;">
                                 <select id="gmail-scan-max" style="border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; font-size:0.75rem;">
-                                    <option value="5">Max 5 emails</option>
-                                    <option value="15" selected>Max 15 emails</option>
-                                    <option value="25">Max 25 emails</option>
+                                    <option value="10">Max 10 emails</option>
+                                    <option value="25" selected>Max 25 emails</option>
                                     <option value="50">Max 50 emails</option>
+                                    <option value="100">Max 100 emails</option>
                                 </select>
                                 <label style="display:flex; align-items:center; gap:5px; font-size:0.73rem; color:#334155; cursor:pointer; user-select:none;">
                                     <input type="checkbox" id="gmail-scan-only-invoices" checked>

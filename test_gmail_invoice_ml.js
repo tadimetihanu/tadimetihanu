@@ -98,6 +98,20 @@ async function runUnitChecks() {
     assert.strictEqual(fields.due_date, '2026-11-14');
     assert.strictEqual(fields.tax_id, '84-2910456');
 
+    // PhonePe / INR receipt parsing & HTML preference over short text/plain stub
+    const stubPlusHtml = gmailScanner.extractPartsFromPayload({
+        mimeType: 'multipart/alternative',
+        parts: [
+            { mimeType: 'text/plain', body: { data: toBase64Url('View in browser') } },
+            { mimeType: 'text/html', body: { data: toBase64Url('<div>Payment Successful</div><div>Paid to: U.S. Polo Assn</div><div>Transaction ID: T2612169988</div><div>Amount Paid: ₹1,499.00</div>') } }
+        ]
+    });
+    assert(stubPlusHtml.bodyText.includes('Paid to: U.S. Polo Assn'), 'Expected HTML body preferred over short plain-text stub');
+    const inrFields = gmailScanner.parseStructuredInvoiceFields(stubPlusHtml.bodyText, [], { sender: 'noreply@phonepe.com' });
+    assert.strictEqual(inrFields.currency, 'INR');
+    assert.strictEqual(inrFields.total_amount, 1499);
+    assert.strictEqual(inrFields.vendor_name, 'U.S. Polo Assn');
+
     console.log('   ✅ Unit tests passed.');
 }
 
