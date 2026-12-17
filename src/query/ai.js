@@ -3,7 +3,8 @@ require('dotenv').config();
 const { OpenAI } = require('openai');
 const db = require('../db');
 
-const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
+const _openaiKey = (process.env.OPENAI_API_KEY || '').trim();
+const openai = _openaiKey ? new OpenAI({ apiKey: _openaiKey }) : null;
 
 function formatTableSourceExpr(filePath, format) {
     const ext = (format || filePath.split('.').pop() || '').toLowerCase();
