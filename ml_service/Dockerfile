@@ -20,7 +20,6 @@ COPY ml_service/ /app/ml_service/
 EXPOSE 8000
 
 ENV PYTHONUNBUFFERED=1
-ENV ML_SERVICE_API_KEY="REDACTED_ML_API_KEY"
 ENV HF_HOME="/app/cache/huggingface"
 ENV TORCH_HOME="/app/cache/torch"
 

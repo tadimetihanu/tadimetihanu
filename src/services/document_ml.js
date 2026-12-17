@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 
 const ML_SERVICE_URL = process.env.ML_SERVICE_URL || 'http://127.0.0.1:8000';
-const ML_SERVICE_API_KEY = process.env.ML_SERVICE_API_KEY || 'REDACTED_ML_API_KEY';
+const ML_SERVICE_API_KEY = process.env.ML_SERVICE_API_KEY || '';
 
 function getPythonPath() {
     if (process.env.PYTHON_PATH && (fs.existsSync(process.env.PYTHON_PATH) || process.env.PYTHON_PATH === 'python3' || process.env.PYTHON_PATH === 'python')) {

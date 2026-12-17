@@ -37,3 +37,31 @@ __pycache__/
 playwright-report/
 test-results/
 demo_recordings/
+__pycache__/
+*.pyc
+
+# Local database & storage state (never commit)
+*.db
+*.sqlite
+*.sqlite3
+postgres_data/
+spark-warehouse/
+spark_data/
+sample_documents/
+
+# Compiled artifacts, logs, dumps & environment host files
+*.class
+live_logs*.txt
+server_log.txt
+query_logs.txt
+full_dump.txt
+query_error_dump.json
+check_out.txt
+orc_err.txt
+format_result.txt
+found_extensions.txt
+*fqdn*.txt
+domain.txt
+targets_*.json
+adls_files.json
+*.tmp

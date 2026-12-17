@@ -6,10 +6,15 @@ const { Client } = require('ssh2');
  */
 async function searchMilvus(query, category = null) {
     return new Promise((resolve, reject) => {
+        const host = process.env.MILVUS_SSH_HOST;
+        const username = process.env.MILVUS_SSH_USER;
+        const password = process.env.MILVUS_SSH_PASSWORD;
+
+        if (!host || !username || !password) {
+            return reject(new Error('Milvus SSH is not configured (set MILVUS_SSH_HOST, MILVUS_SSH_USER, MILVUS_SSH_PASSWORD).'));
+        }
+
         const conn = new Client();
-        const host = '10.1.2.69';
-        const username = 'sshuser';
-        const password = 'D:/Sparkup';
 
         conn.on('ready', () => {
             const filterExpr = category && category !== 'All' ? `expr=\"category == '${category}'\",` : '';

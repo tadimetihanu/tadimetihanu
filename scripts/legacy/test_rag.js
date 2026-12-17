@@ -1,7 +1,7 @@
 const http = require('http');
 const jwt = require('jsonwebtoken');
 
-const token = jwt.sign({email:'admin@cloudobjectiq.com', role:'admin'}, 'REDACTED_JWT_SECRET', {expiresIn:'24h'});
+const token = jwt.sign({email:'admin@cloudobjectiq.com', role:'admin'}, process.env.JWT_SECRET || '', {expiresIn:'24h'});
 const postData = JSON.stringify({ question: 'Bronze', mode: 'keyword' });
 
 const options = {

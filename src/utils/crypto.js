@@ -1,7 +1,14 @@
 const CryptoJS = require('crypto-js');
 require('dotenv').config();
 
-const secret = process.env.TOKEN_ENCRYPTION_KEY || process.env.JWT_SECRET || 'ciq_enterprise_encryption_key_v2';
+const secret = (() => {
+  const configured = process.env.TOKEN_ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (configured && configured.trim()) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('TOKEN_ENCRYPTION_KEY or JWT_SECRET must be set in production');
+  }
+  return 'ciq_dev_encryption_key';
+})();
 const ENC_PREFIX = 'enc:';
 
 function encrypt(text) {

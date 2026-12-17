@@ -5,7 +5,7 @@ async function test() {
     console.log("--- Docker MySQL (Port 3307) Verification ---");
     const host = "localhost";
     const user = "root";
-    const pass = "REDACTED_PASSWORD";
+    const pass = process.env.MYSQL_PASSWORD || '';
     const port = 3307;
     const db = "lumina_db";
 

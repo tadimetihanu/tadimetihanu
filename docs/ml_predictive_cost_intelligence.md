@@ -179,9 +179,9 @@ docker push <ACR_OR_DOCKERHUB>/cloudobjectiq-ml:v1
 ### 7.2 Apply Secrets & ConfigMaps
 ```bash
 kubectl create secret generic cloudobjectiq-secrets \
-  --from-literal=jwt-secret="enterprise_jwt_secret_2026" \
-  --from-literal=ml-service-api-key="REDACTED_ML_API_KEY" \
-  --from-literal=database-url="postgresql://ciquser:ciqpass@postgres-service:5432/cloudobjectiq"
+  --from-literal=jwt-secret="<YOUR_JWT_SECRET>" \
+  --from-literal=ml-service-api-key="<YOUR_ML_SERVICE_API_KEY>" \
+  --from-literal=database-url="postgresql://<USER>:<PASSWORD>@postgres-service:5432/cloudobjectiq"
 ```
 
 ### 7.3 Deploy to Kubernetes Cluster

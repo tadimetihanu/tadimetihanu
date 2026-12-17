@@ -7,7 +7,7 @@ async function generate() {
         host: 'localhost',
         port: 3307,
         user: 'root',
-        password: 'REDACTED_PASSWORD',
+        password: process.env.MYSQL_PASSWORD || '',
         database: 'lumina_db'
     };
 

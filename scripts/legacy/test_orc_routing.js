@@ -2,7 +2,7 @@ const fetch = require('node-fetch');
 const jwt = require('jsonwebtoken');
 
 async function testOrcRedirection() {
-    const SECRET_KEY = 'REDACTED_JWT_SECRET';
+    const SECRET_KEY = process.env.JWT_SECRET || '';
     const token = jwt.sign({ user_id: 1, email: 'admin@cloudobjectiq.com', role: 'admin' }, SECRET_KEY);
 
     console.log('🧪 Simulating System ORC Query [Authenticated Routing Check]...');

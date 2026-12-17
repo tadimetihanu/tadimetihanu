@@ -5,7 +5,7 @@ async function test() {
     console.log("--- MySQL Diagnostic Test ---");
     const host = "cloudobject1.mysql.database.azure.com";
     const user = "sshuser"; // or "sshuser@cloudobject1"
-    const pass = "REDACTED_PASSWORD";
+    const pass = process.env.MYSQL_PASSWORD || '';
     const port = 3306;
     const db = "mysql"; // default testing db
 

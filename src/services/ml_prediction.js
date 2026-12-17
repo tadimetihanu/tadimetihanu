@@ -3,7 +3,7 @@ const db = require('../db');
 const { extractQueryPlanFeatures } = require('../query/feature_extractor');
 
 const ML_SERVICE_URL = process.env.ML_SERVICE_URL || 'http://127.0.0.1:8000';
-const ML_SERVICE_API_KEY = process.env.ML_SERVICE_API_KEY || 'REDACTED_ML_API_KEY';
+const ML_SERVICE_API_KEY = process.env.ML_SERVICE_API_KEY || '';
 
 // Cloud Lakehouse standard pricing: $5.00 USD per TiB
 const COST_PER_TIB_USD = 5.00;

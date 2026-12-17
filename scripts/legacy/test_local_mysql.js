@@ -5,7 +5,7 @@ async function test() {
     console.log("--- Local MySQL Service Discovery ---");
     const host = "localhost";
     const user = "root";
-    const pass = "REDACTED_PASSWORD";
+    const pass = process.env.MYSQL_PASSWORD || '';
     const port = 3306;
 
     console.log(`[Test] Detected active mysqld.exe on 3306. Attempting login as root...`);

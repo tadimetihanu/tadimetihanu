@@ -1,4 +1,5 @@
 import os
+import secrets
 import sys
 import time
 from typing import Dict, Any, List, Optional
@@ -45,7 +46,15 @@ from ml_service.model_registry.evaluation import (
     evaluate_classification, evaluate_ner, evaluate_reranking, evaluate_anomaly_detection
 )
 
-ML_SERVICE_API_KEY = os.environ.get("ML_SERVICE_API_KEY", "REDACTED_ML_API_KEY")
+def _resolve_ml_api_key() -> str:
+    configured = os.environ.get("ML_SERVICE_API_KEY", "").strip()
+    if configured:
+        return configured
+    if os.environ.get("NODE_ENV") == "production" or os.environ.get("ENV") == "production":
+        raise RuntimeError("ML_SERVICE_API_KEY environment variable must be set in production")
+    return secrets.token_hex(24)
+
+ML_SERVICE_API_KEY = _resolve_ml_api_key()
 
 app = FastAPI(
     title="CloudObjectIQ ML Intelligence Platform",

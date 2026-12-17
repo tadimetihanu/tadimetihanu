@@ -4,6 +4,10 @@ set -e
 echo "🚀 [Render Startup] Preparing CloudObjectIQ Data Directories..."
 mkdir -p /app/data/.duckdb_spill /app/data/.parquet_cache /app/data/.upload_tmp
 
+if [ -z "${ML_SERVICE_API_KEY:-}" ]; then
+  export ML_SERVICE_API_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+fi
+
 echo "🤖 [Render Startup] Launching Python ML Predictive Cost Intelligence Service on port 8000..."
 python3 -m uvicorn ml_service.app:app --host 0.0.0.0 --port 8000 &
 ML_PID=$!

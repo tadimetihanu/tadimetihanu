@@ -1,7 +1,7 @@
 const fs = require('fs');
 const jwt = require('jsonwebtoken');
 
-const token = jwt.sign({email:'admin@cloudobjectiq.com', role:'admin'}, 'REDACTED_JWT_SECRET', {expiresIn:'24h'});
+const token = jwt.sign({email:'admin@cloudobjectiq.com', role:'admin'}, process.env.JWT_SECRET || '', {expiresIn:'24h'});
 
 const form = new FormData();
 form.append('password', 'admin');

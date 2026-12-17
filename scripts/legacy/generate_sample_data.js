@@ -5,7 +5,7 @@ async function generate() {
     console.log("--- Generating Premium Sample Data in Docker MySQL ---");
     const host = "localhost";
     const user = "root";
-    const pass = "REDACTED_PASSWORD";
+    const pass = process.env.MYSQL_PASSWORD || '';
     const port = 3307;
     const db = "lumina_db";
 

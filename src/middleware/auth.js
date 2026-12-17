@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 
@@ -12,7 +13,18 @@ const loginLimiter = rateLimit({
 });
 
 // ── Auth Middleware: JWT Verification ────────────────────────
-const SECRET_KEY = process.env.JWT_SECRET || 'REDACTED_JWT_SECRET';
+function resolveJwtSecret() {
+    if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim()) {
+        return process.env.JWT_SECRET;
+    }
+    if (process.env.NODE_ENV === 'production') {
+        throw new Error('JWT_SECRET environment variable must be set in production');
+    }
+    console.warn('⚠️ [Auth] JWT_SECRET is not set; using an ephemeral random secret for this dev session.');
+    return crypto.randomBytes(32).toString('hex');
+}
+
+const SECRET_KEY = resolveJwtSecret();
 
 function authenticate(req, res, next) {
     const authHeader = req.headers['authorization'];
