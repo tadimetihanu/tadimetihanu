@@ -33,6 +33,7 @@ const os = require('os');
 const db = require('./db');
 const { listFiles, uploadFile, uploadStream } = require('./drivers/storage');
 const { encrypt, decrypt } = require('./utils/crypto');
+const { resolveAzureConnection } = require('./utils/azure_conn');
 const { initDuckDB, runQuery, calculateCost, invalidateCachedFile, validateQueryAgainstDuckDB } = require('./query/engine');
 const { queryRouter, routeAndExecute, routeAndExplain } = require('./query/router');
 const { listAvailableEngines, checkAllHealth, getEngine } = require('./query/engines');
@@ -2414,10 +2415,26 @@ app.get('/api/admin/targets', authenticate, async (req, res) => {
     }
 });
 
+function _normalizeAdminTargetInput(body) {
+    const { target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, krb_principal, krb_keytab } = body;
+    const synced = db.parseCredentials(credentials, access_key, secret_key);
+    let normalizedEndpoint = endpoint;
+    if (provider_type === 'azure' || provider_type === 'adls') {
+        const resolved = resolveAzureConnection({
+            endpoint,
+            access_key: synced.access_key,
+            secret_key: synced.secret_key
+        });
+        if (resolved.connStr) {
+            normalizedEndpoint = resolved.connStr;
+        }
+    }
+    return { target_name, provider_type, endpoint: normalizedEndpoint, bucket, synced, region, krb_principal, krb_keytab };
+}
+
 app.post('/api/admin/targets', authenticate, async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin access required' });
-    const { target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, krb_principal, krb_keytab } = req.body;
-    const synced = db.parseCredentials(credentials, access_key, secret_key);
+    const { target_name, provider_type, endpoint, bucket, synced, region, krb_principal, krb_keytab } = _normalizeAdminTargetInput(req.body);
 
     try {
         const targetId = require('crypto').randomUUID();
@@ -2434,8 +2451,7 @@ app.post('/api/admin/targets', authenticate, async (req, res) => {
 app.put('/api/admin/targets/:targetId', authenticate, async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin access required' });
     const { targetId } = req.params;
-    const { target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, krb_principal, krb_keytab } = req.body;
-    const synced = db.parseCredentials(credentials, access_key, secret_key);
+    const { target_name, provider_type, endpoint, bucket, synced, region, krb_principal, krb_keytab } = _normalizeAdminTargetInput(req.body);
     console.log(`[Admin] Updating target ${targetId}: ${target_name}`);
 
     try {

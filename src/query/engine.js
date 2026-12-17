@@ -33,6 +33,7 @@ const gdrive = require('../drivers/gdrive');
 const db = require('../db');
 const logger = require('../utils/logger');
 const { decryptSecret } = require('../utils/crypto');
+const { resolveAzureConnection } = require('../utils/azure_conn');
 const { shouldProactivelyStageOutOfCore, executeOutOfCore } = require('./out_of_core');
 const { computeQueryScanMetrics, calculateCost, invalidateParquetStatsCache } = require('./scan_metrics');
 
@@ -555,27 +556,11 @@ async function initSecret(target) {
 
     } else if (type === 'azure' || type === 'adls') {
         await ensureExtension('azure');
-        let connStr = decryptSecret(target.endpoint || '').trim();
         const bucketName = _cleanBucketName(target.bucket) || 'datalake';
-        
-        // Auto-build connection string if only AccountName and keys were provided
-        if (connStr && !connStr.includes('AccountKey=')) {
-            let accountName = decryptSecret(target.access_key || '').trim();
-            let accountKey = decryptSecret(target.secret_key || '').trim();
-            if (!accountName && connStr.includes('.blob.core.windows.net')) {
-                const m = connStr.match(/https?:\/\/([^.]+)\.blob\.core\.windows\.net/);
-                if (m) accountName = m[1];
-            } else if (!accountName && !connStr.includes('.')) {
-                accountName = connStr;
-            }
-            if (accountName && accountKey) {
-                connStr = `DefaultEndpointsProtocol=https;AccountName=${accountName};AccountKey=${accountKey};EndpointSuffix=core.windows.net`;
-            }
-        }
+        const { connStr, accountName } = resolveAzureConnection(target);
 
         if (connStr && (connStr.includes('AccountKey=') || connStr.includes('SharedAccessSignature='))) {
-            const accMatch = connStr.match(/AccountName=([^;]+)/i);
-            const accName = accMatch ? accMatch[1] : 'azure';
+            const accName = accountName || 'azure';
             const scope = `az://${bucketName}/`;
             const secretName = `azure_${accName}_${bucketName}`.replace(/[^a-z0-9_]/gi, '_');
             const connEsc = connStr.replace(/'/g, "''");

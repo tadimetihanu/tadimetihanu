@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const gdrive = require('./gdrive');
 const db = require('../db');
 const { decryptSecret } = require('../utils/crypto');
+const { resolveAzureConnection } = require('../utils/azure_conn');
 
 // ── Target Resolver ───────────────────────────────────────────
 async function getTarget(targetId) {
@@ -102,31 +103,7 @@ function _formatS3WriteError(err, target, bucketName) {
 }
 
 function getAzureClient(target) {
-    let connStr = decryptSecret(target.endpoint || '').trim();
-    
-    // Auto-Switch DFS to BLOB for SDK Handshake compatibility
-    connStr = connStr
-        .replace(/\.dfs\.core\.windows\.net/gi, '.blob.core.windows.net')
-        .replace(/EndpointSuffix=dfs\.core\.windows\.net/gi, 'EndpointSuffix=core.windows.net');
-
-    // Build Connection String if only a raw URL or AccountName is provided
-    if (connStr && !connStr.includes('AccountKey=') && !connStr.includes('SharedAccessSignature=')) {
-        let accountName = decryptSecret(target.access_key || '').trim();
-        let accountKey = decryptSecret(target.secret_key || '').trim();
-        
-        // Extract account name from URL if possible
-        if (!accountName && connStr.includes('.blob.core.windows.net')) {
-            const match = connStr.match(/https?:\/\/([^.]+)\.blob\.core\.windows\.net/);
-            if (match) accountName = match[1];
-        } else if (!accountName && !connStr.includes('.')) {
-            accountName = connStr; // Assume raw string is the account name
-        }
-
-        if (accountName && accountKey) {
-            connStr = `DefaultEndpointsProtocol=https;AccountName=${accountName};AccountKey=${accountKey};EndpointSuffix=core.windows.net`;
-        }
-    }
-
+    const { connStr } = resolveAzureConnection(target);
     if (!connStr) throw new Error('Azure Connection String or Endpoint is missing');
     return BlobServiceClient.fromConnectionString(connStr);
 }
