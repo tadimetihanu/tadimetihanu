@@ -4318,6 +4318,7 @@ window.openTargetEditor = async (targetId = null) => {
             </div>
         </div>
     `;
+    window.handleTargetTypeChange(target.provider_type || 'minio');
 };
 
 window.handleTargetTypeChange = (type) => {
@@ -4353,6 +4354,15 @@ window.handleTargetTypeChange = (type) => {
         if (endpointInput) endpointInput.placeholder = 'https://<ACCOUNT_ID>.r2.cloudflarestorage.com';
         if (bucketLabel) bucketLabel.innerText = 'R2 Bucket Name';
         if (regionInput && !regionInput.value) regionInput.value = 'auto';
+    } else if (type === 'azure' || type === 'adls') {
+        const endpointLabel = document.getElementById('lbl-endpoint');
+        const accessLabel = document.getElementById('lbl-access');
+        const secretLabel = document.getElementById('lbl-secret');
+        if (endpointLabel) endpointLabel.innerText = 'Connection String or Blob Endpoint';
+        if (endpointInput) endpointInput.placeholder = 'DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...;EndpointSuffix=core.windows.net';
+        if (bucketLabel) bucketLabel.innerText = 'Container Name';
+        if (accessLabel) accessLabel.innerText = 'Storage Account Name (e.g. inseeksadls)';
+        if (secretLabel) secretLabel.innerText = 'Storage Account Key';
     } else {
         if (bucketLabel) bucketLabel.innerText = 'Bucket / Container';
     }
