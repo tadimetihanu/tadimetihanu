@@ -182,60 +182,92 @@
         </div>
     </div>
 
-    <!-- ── CloudObjectIQ Strategic Marketing Portal ────────────────── -->
+    <!-- ── CloudObjectIQ Enterprise Sign-In Portal ───────────────── -->
     <div id="login-overlay" style="display: flex;">
-        <div style="max-width: 1200px; margin: auto; display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 80px; align-items: center; padding: 40px;">
+        <div class="login-portal-grid">
             
-            <!-- 🚀 Marketing Side -->
-            <div>
-                <div style="background:rgba(0,0,0,0.05); color: var(--text-muted); padding:6px 16px; border-radius:50px; font-size:0.75rem; font-weight:800; display:inline-block; margin-bottom:25px; border:1px solid var(--border); text-transform:uppercase; letter-spacing:1px;">
-                    Enterprise Object Explorer v2.0
-                </div>
-                <h1 style="font-size:3.8rem; line-height:1.1; font-weight:800; margin-bottom:20px; color:var(--text);">
-                    Predict. Scan. <br>
-                    <span style="background:#000000; -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;">Optimize.</span>
+            <!-- Product Overview Side -->
+            <div class="login-brand-panel">
+                <div class="login-badge">CloudObjectIQ · Data Lake Cost Intelligence</div>
+                <h1 class="login-hero-title">
+                    Predict query cost.<br>Before it runs.
                 </h1>
-                <p style="font-size:1.25rem; line-height:1.6; color:var(--text-muted); margin-bottom:45px; max-width:550px;">
-                    <b>CloudObjectIQ</b> brings total transparency to your data lake. Stop guessing S3 and Azure budgets—start monitoring <b>Live Query Burn</b> with every scan.
+                <p class="login-hero-subtitle">
+                    Run SQL over Parquet, CSV, and ORC across Amazon S3, Azure ADLS/Blob, and MinIO—with pre-execution scan estimates and zero ETL.
                 </p>
                 
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:25px;">
-                    <div style="background:rgba(0,0,0,0.02); border:1px solid var(--border); padding:25px; border-radius:20px; backdrop-filter:blur(10px);">
-                        <div style="font-size:1.5rem; margin-bottom:10px;">🔥</div>
-                        <h3 style="margin:0 0 8px 0; color:var(--text); font-size:1.1rem; font-weight:700;">Live Cost Analytics</h3>
-                        <p style="margin:0; font-size:0.85rem; color:var(--text-muted); line-height:1.5;">See exact USD burn metrics for every query instantly.</p>
+                <div class="login-feature-grid">
+                    <div class="login-feature-card">
+                        <div class="login-feature-title">Pre-Execution Cost Estimates</div>
+                        <p class="login-feature-desc">Inspect predicted bytes scanned, execution latency, and projected USD cost before running SQL.</p>
                     </div>
-                    <div style="background:rgba(0,0,0,0.02); border:1px solid var(--border); padding:25px; border-radius:20px; backdrop-filter:blur(10px);">
-                        <div style="font-size:1.5rem; margin-bottom:10px;">📦</div>
-                        <h3 style="margin:0 0 8px 0; color:var(--text); font-size:1.1rem; font-weight:700;">Zero-ETL Strategy</h3>
-                        <p style="margin:0; font-size:0.85rem; color:var(--text-muted); line-height:1.5;">Query Parquet and CSV without moving data between clouds.</p>
+                    <div class="login-feature-card">
+                        <div class="login-feature-title">Zero-ETL Lakehouse SQL</div>
+                        <p class="login-feature-desc">Query Parquet, CSV, and ORC directly in object storage with automated pruning hints.</p>
                     </div>
                 </div>
             </div>
 
-            <!-- 🔐 Secure Login Side -->
+            <!-- Secure Login / Sign-Up / Reset Side -->
             <div class="login-card">
-                <div style="text-align:center; margin-bottom:30px;">
-                    <div style="width:60px; height:60px; background:#000000; border-radius:16px; margin:0 auto 20px; display:flex; align-items:center; justify-content:center; box-shadow: none;">
-                        <span style="font-weight:900; font-size:1.8rem; color:white;">Q</span>
-                    </div>
-                    <h2 style="margin:0; font-size:1.6rem; font-weight:800;">Enterprise IQ</h2>
-                    <p style="margin:8px 0 0; color:var(--text-muted); font-size:0.85rem;">Secure Session Authentication</p>
+                <div class="login-card-header">
+                    <div class="login-logo-mark">Q</div>
+                    <h2 id="auth-card-title">Sign in to CloudObjectIQ</h2>
+                    <p id="auth-card-subtitle">Access your workspace and query cost controls</p>
                 </div>
                 
-                <div id="login-error" style="background:rgba(239,68,68,0.1); border-radius:8px; padding:10px; color:#f87171; font-size:0.8rem; margin-bottom:15px; border:1px solid rgba(239,68,68,0.2); display:none;"></div>
+                <div id="login-error" class="login-alert login-alert-error" style="display:none;"></div>
+                <div id="auth-success" class="login-alert login-alert-success" style="display:none;"></div>
                 
-                <form onsubmit="event.preventDefault(); login();" style="display:flex; flex-direction:column; gap:15px;">
-                    <input type="email" id="login-email" placeholder="Email Address" autocomplete="email" required style="background:#ffffff; border:1px solid var(--border); color:var(--text);">
-                    <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" required style="background:#ffffff; border:1px solid var(--border); color:var(--text);">
-                    <button type="submit" id="login-btn" style="background: #000000; color:white; font-weight:700; transition: 0.3s; margin-top: 10px; border:none; padding:12px; border-radius:8px; cursor:pointer;">Sign Into Data Lake 🚀</button>
+                <!-- Sign In Form -->
+                <form id="login-form" onsubmit="event.preventDefault(); login();" class="login-form">
+                    <div class="login-field">
+                        <label for="login-email">Email address</label>
+                        <input type="email" id="login-email" placeholder="you@company.com" autocomplete="email" required>
+                    </div>
+                    <div class="login-field">
+                        <div class="login-label-row">
+                            <label for="login-password">Password</label>
+                            <button type="button" class="login-text-link" onclick="window.toggleAuthMode('forgot')">Forgot password?</button>
+                        </div>
+                        <input type="password" id="login-password" placeholder="Enter your password" autocomplete="current-password" required>
+                    </div>
+                    <button type="submit" id="login-btn" class="login-primary-btn">Sign Into Data Lake</button>
+                </form>
+
+                <!-- Sign Up Form -->
+                <form id="register-form" onsubmit="event.preventDefault(); window.registerAccount();" class="login-form" style="display:none;">
+                    <div class="login-field">
+                        <label for="register-name">Full name</label>
+                        <input type="text" id="register-name" placeholder="Jane Doe" autocomplete="name" required>
+                    </div>
+                    <div class="login-field">
+                        <label for="register-email">Work email</label>
+                        <input type="email" id="register-email" placeholder="you@company.com" autocomplete="email" required>
+                    </div>
+                    <div class="login-field">
+                        <label for="register-password">Password (min 8 characters)</label>
+                        <input type="password" id="register-password" placeholder="Create a password" autocomplete="new-password" minlength="8" required>
+                    </div>
+                    <button type="submit" id="register-btn" class="login-primary-btn">Create CloudObjectIQ Account</button>
+                </form>
+
+                <!-- Forgot Password Form -->
+                <form id="forgot-form" onsubmit="event.preventDefault(); window.requestPasswordReset();" class="login-form" style="display:none;">
+                    <div class="login-field">
+                        <label for="forgot-email">Account email</label>
+                        <input type="email" id="forgot-email" placeholder="you@company.com" autocomplete="email" required>
+                    </div>
+                    <button type="submit" id="forgot-btn" class="login-primary-btn">Request Password Reset</button>
+                    <button type="button" class="login-secondary-btn" onclick="window.toggleAuthMode('login')">Back to Sign in</button>
+                </form>
                     
-                    <div style="text-align: center; margin: 20px 0 10px 0; position: relative;">
-                        <hr style="border: none; border-top: 1px solid var(--border); position: absolute; width: 100%; top: 50%; z-index: 1;">
-                        <span style="background: #ffffff; padding: 0 10px; position: relative; z-index: 2; color: var(--text-muted); font-size: 0.75rem; font-weight: 600;">OR CONTINUE WITH</span>
+                <div id="oauth-section">
+                    <div class="login-divider">
+                        <span>OR CONTINUE WITH</span>
                     </div>
 
-                    <div style="display: flex; gap: 10px; flex-direction: column;">
+                    <div class="login-oauth-list">
                         <a href="/api/auth/google" class="oauth-btn google-btn">
                             <svg aria-hidden="true" viewBox="0 0 24 24" style="width: 18px; height: 18px; margin-right: 10px; flex-shrink: 0;">
                                 <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
@@ -255,13 +287,18 @@
                             Continue with Microsoft
                         </a>
                     </div>
-                </form>
+                </div>
+
+                <div class="login-mode-switch">
+                    <span id="auth-switch-prompt">Don&apos;t have an account?</span>
+                    <button type="button" id="auth-switch-btn" class="login-text-link" onclick="window.toggleAuthMode('register')">Sign up</button>
+                </div>
                 
-                <div style="font-size:0.7rem; color:var(--text-muted); margin-top:30px; text-align:center; border-top:1px solid var(--border); padding-top:20px;">
-                    <div>🏢 System Managed by <b>Datainseek Technologies</b></div>
+                <div class="login-card-footer">
+                    <div>&copy; 2026 <b>CloudObjectIQ</b></div>
                     <div style="margin-top:6px;">
-                        <a href="/privacy" style="color:var(--text-muted); text-decoration:underline; margin-right:10px;">Privacy Policy</a>
-                        <a href="/terms" style="color:var(--text-muted); text-decoration:underline;">Terms of Service</a>
+                        <a href="/privacy">Privacy Policy</a>
+                        <a href="/terms">Terms of Service</a>
                     </div>
                 </div>
             </div>

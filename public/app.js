@@ -3247,10 +3247,144 @@ async function login() {
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
-            btnEl.innerText = 'Sign Into Data Lake 🚀';
+            btnEl.innerText = 'Sign Into Data Lake';
         }
     }
 }
+
+window.toggleAuthMode = function(mode) {
+    const loginForm = document.getElementById('login-form');
+    const registerForm = document.getElementById('register-form');
+    const forgotForm = document.getElementById('forgot-form');
+    const oauthSection = document.getElementById('oauth-section');
+    const titleEl = document.getElementById('auth-card-title');
+    const subEl = document.getElementById('auth-card-subtitle');
+    const switchPrompt = document.getElementById('auth-switch-prompt');
+    const switchBtn = document.getElementById('auth-switch-btn');
+    const errEl = document.getElementById('login-error');
+    const okEl = document.getElementById('auth-success');
+
+    if (errEl) errEl.style.display = 'none';
+    if (okEl) okEl.style.display = 'none';
+    if (loginForm) loginForm.style.display = mode === 'login' ? 'flex' : 'none';
+    if (registerForm) registerForm.style.display = mode === 'register' ? 'flex' : 'none';
+    if (forgotForm) forgotForm.style.display = mode === 'forgot' ? 'flex' : 'none';
+    if (oauthSection) oauthSection.style.display = mode === 'forgot' ? 'none' : 'block';
+
+    if (mode === 'register') {
+        if (titleEl) titleEl.innerText = 'Create your CloudObjectIQ account';
+        if (subEl) subEl.innerText = 'Start predicting lakehouse query costs in seconds';
+        if (switchPrompt) switchPrompt.innerText = 'Already have an account?';
+        if (switchBtn) {
+            switchBtn.innerText = 'Sign in';
+            switchBtn.setAttribute('onclick', "window.toggleAuthMode('login')");
+        }
+    } else if (mode === 'forgot') {
+        if (titleEl) titleEl.innerText = 'Reset your password';
+        if (subEl) subEl.innerText = 'Enter your email to request password recovery';
+        if (switchPrompt) switchPrompt.innerText = 'Need a new account?';
+        if (switchBtn) {
+            switchBtn.innerText = 'Sign up';
+            switchBtn.setAttribute('onclick', "window.toggleAuthMode('register')");
+        }
+    } else {
+        if (titleEl) titleEl.innerText = 'Sign in to CloudObjectIQ';
+        if (subEl) subEl.innerText = 'Access your workspace and query cost controls';
+        if (switchPrompt) switchPrompt.innerText = "Don't have an account?";
+        if (switchBtn) {
+            switchBtn.innerText = 'Sign up';
+            switchBtn.setAttribute('onclick', "window.toggleAuthMode('register')");
+        }
+    }
+};
+
+window.registerAccount = async function() {
+    const nameEl = document.getElementById('register-name');
+    const emailEl = document.getElementById('register-email');
+    const passEl = document.getElementById('register-password');
+    const errEl = document.getElementById('login-error');
+    const btnEl = document.getElementById('register-btn');
+
+    const displayName = (nameEl ? nameEl.value : '').trim();
+    const email = (emailEl ? emailEl.value : '').trim();
+    const password = passEl ? passEl.value : '';
+
+    if (errEl) errEl.style.display = 'none';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerText = 'Creating account...';
+    }
+    try {
+        const res = await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ displayName, email, password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            localStorage.setItem('ciq_token', data.token);
+            localStorage.setItem('ciq_user', JSON.stringify(data.user));
+            location.reload();
+            return;
+        }
+        if (errEl) {
+            errEl.innerText = data.error || `Sign up failed (HTTP ${res.status})`;
+            errEl.style.display = 'block';
+        }
+    } catch (err) {
+        if (errEl) {
+            errEl.innerText = err.message || 'Network error while creating account';
+            errEl.style.display = 'block';
+        }
+    } finally {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerText = 'Create CloudObjectIQ Account';
+        }
+    }
+};
+
+window.requestPasswordReset = async function() {
+    const emailEl = document.getElementById('forgot-email');
+    const errEl = document.getElementById('login-error');
+    const okEl = document.getElementById('auth-success');
+    const btnEl = document.getElementById('forgot-btn');
+
+    const email = (emailEl ? emailEl.value : '').trim();
+    if (errEl) errEl.style.display = 'none';
+    if (okEl) okEl.style.display = 'none';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerText = 'Submitting...';
+    }
+    try {
+        const res = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            if (okEl) {
+                okEl.innerText = data.message || 'Password reset request received.';
+                okEl.style.display = 'block';
+            }
+        } else if (errEl) {
+            errEl.innerText = data.error || `Request failed (HTTP ${res.status})`;
+            errEl.style.display = 'block';
+        }
+    } catch (err) {
+        if (errEl) {
+            errEl.innerText = err.message || 'Network error while requesting password reset';
+            errEl.style.display = 'block';
+        }
+    } finally {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerText = 'Request Password Reset';
+        }
+    }
+};
 async function apiFetch(path, options={}) {
     const token = localStorage.getItem('ciq_token');
     const headers = {

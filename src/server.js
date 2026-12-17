@@ -275,11 +275,52 @@ app.get('/api/auth/microsoft/callback', passport.authenticate('microsoft', { fai
 app.get('/health', (req, res) => res.status(200).send('Enterprise OK'));
 
 app.get('/privacy', (req, res) => {
-    res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Privacy Policy | CloudObjectIQ</title></head><body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#1e293b;"><h1>CloudObjectIQ Privacy Policy</h1><p>CloudObjectIQ is operated by Datainseek Technologies at <code>https://app.cloudobjectiq.com</code>.</p><p>When you connect Google Drive or Gmail (read-only), OAuth tokens are encrypted at rest and used solely to list, download, or analyze files and invoice emails you explicitly request within your authenticated session. CloudObjectIQ does not sell user data or use Gmail/Drive contents for advertising or unrelated model training.</p><p>You may disconnect Google access or delete scanned invoice records at any time inside the application. Contact: <code>admin@cloudobjectiq.com</code>.</p><p><a href="/">Back to CloudObjectIQ</a></p></body></html>`);
+    res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Privacy Policy | CloudObjectIQ</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1e293b;">
+<h1>CloudObjectIQ Privacy Policy</h1>
+<p><strong>Effective Date:</strong> December 17, 2026</p>
+<p>CloudObjectIQ is operated by Datainseek Technologies at <code>https://app.cloudobjectiq.com</code>. This Privacy Policy explains how we collect, use, store, and protect information when you use CloudObjectIQ.</p>
+<h2>1. Information We Collect</h2>
+<ul>
+  <li><strong>Account Information:</strong> Email address, display name, and authentication metadata when you sign in via password, Google SSO, or Microsoft SSO.</li>
+  <li><strong>Cloud Storage &amp; Database Configurations:</strong> Bucket names, endpoints, and encrypted access credentials you configure to query your object storage.</li>
+  <li><strong>Google Workspace Data (Optional Integrations):</strong> Only when you explicitly connect Google Drive or Gmail (read-only), we access file metadata/contents you select or email invoice metadata needed to perform the requested scan.</li>
+  <li><strong>Query Telemetry:</strong> SQL execution metadata (predicted vs. actual bytes scanned, execution latency, and error diagnostics) used to display cost estimates.</li>
+</ul>
+<h2>2. How We Use Information &amp; Google API Limited Use</h2>
+<p>We use your information solely to authenticate your session, execute SQL queries and cost predictions against your connected sources, and render results inside your workspace. CloudObjectIQ&apos;s use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. We do not sell user data, serve advertisements, or use Gmail/Drive contents to train third-party or unrelated AI models.</p>
+<h2>3. Storage, Encryption &amp; Security</h2>
+<p>Storage credentials and OAuth refresh/access tokens are encrypted at rest before storage, transmitted over TLS, and masked in UI responses. Access to connected targets is restricted by role-based permissions.</p>
+<h2>4. Retention, Revocation &amp; Deletion</h2>
+<p>You may disconnect Google Drive/Gmail access, remove configured storage targets, or delete scanned invoice records at any time from within the application or via your Google Account permissions page. To request full account deletion, email <code>admin@cloudobjectiq.com</code>.</p>
+<h2>5. Contact</h2>
+<p>Datainseek Technologies &mdash; <a href="mailto:admin@cloudobjectiq.com">admin@cloudobjectiq.com</a></p>
+<p><a href="/">Back to CloudObjectIQ</a></p>
+</body></html>`);
 });
 
 app.get('/terms', (req, res) => {
-    res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Terms of Service | CloudObjectIQ</title></head><body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#1e293b;"><h1>CloudObjectIQ Terms of Service</h1><p>CloudObjectIQ is an enterprise data lakehouse, SQL analytics, and Document ML platform operated by Datainseek Technologies.</p><p>Access is restricted to authorized users and connected storage/email accounts owned or administered by your organization.</p><p><a href="/">Back to CloudObjectIQ</a></p></body></html>`);
+    res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Terms of Service | CloudObjectIQ</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1e293b;">
+<h1>CloudObjectIQ Terms of Service</h1>
+<p><strong>Effective Date:</strong> December 17, 2026</p>
+<p>These Terms of Service govern your access to and use of CloudObjectIQ (<code>https://app.cloudobjectiq.com</code>), operated by Datainseek Technologies (&ldquo;we&rdquo;, &ldquo;us&rdquo;). By creating an account or accessing the service, you agree to these Terms.</p>
+<h2>1. Eligibility &amp; Authorized Use</h2>
+<p>You may use CloudObjectIQ only for lawful business or evaluation purposes and only with storage buckets, databases, and Google/Microsoft accounts that you own or are authorized by your organization to access.</p>
+<h2>2. Account &amp; Credential Responsibilities</h2>
+<p>You are responsible for safeguarding your account credentials, API tokens, and connected cloud storage keys, and for applying least-privilege IAM/SAS permissions to connected buckets. Notify <code>admin@cloudobjectiq.com</code> immediately if you suspect unauthorized access.</p>
+<h2>3. Customer Data Ownership</h2>
+<p>You retain all right, title, and interest in your datasets, SQL queries, and connected documents. CloudObjectIQ accesses your connected storage and optional Google Workspace data solely to deliver the features you invoke.</p>
+<h2>4. Acceptable Use</h2>
+<p>You agree not to probe, disrupt, reverse engineer, bypass authentication or rate limits, or upload malicious code or unlawful content through the platform.</p>
+<h2>5. Service Availability &amp; Disclaimers</h2>
+<p>CloudObjectIQ is provided on an &ldquo;AS IS&rdquo; and &ldquo;AS AVAILABLE&rdquo; basis. Pre-execution byte scan and cost predictions are estimates based on object metadata and historical telemetry and do not replace cloud provider billing statements.</p>
+<h2>6. Limitation of Liability</h2>
+<p>To the maximum extent permitted by applicable law, Datainseek Technologies will not be liable for indirect, incidental, consequential, or lost-profit damages arising from your use of the service or third-party cloud provider charges.</p>
+<h2>7. Suspension &amp; Termination</h2>
+<p>We may suspend or terminate access if these Terms are violated or to protect platform security. You may stop using the service and disconnect integrations at any time.</p>
+<h2>8. Contact</h2>
+<p>Questions regarding these Terms may be directed to <a href="mailto:admin@cloudobjectiq.com">admin@cloudobjectiq.com</a>.</p>
+<p><a href="/">Back to CloudObjectIQ</a></p>
+</body></html>`);
 });
 
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
@@ -311,6 +352,59 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
         console.error(`[Auth] Runtime Error: ${err.message}`);
         res.status(500).json({ error: 'Login failed', detail: err.message });
     }
+});
+
+app.post('/api/auth/register', loginLimiter, async (req, res) => {
+    const email = (req.body.email || '').trim().toLowerCase();
+    const password = req.body.password || '';
+    const displayName = (req.body.displayName || '').trim() || email.split('@')[0];
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Valid work email is required' });
+    }
+    if (password.length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+
+    try {
+        const existing = await db.get('SELECT user_id FROM users WHERE email = ?', [email]);
+        if (existing) {
+            return res.status(409).json({ error: 'An account with that email already exists' });
+        }
+
+        const userId = crypto.randomUUID();
+        const passwordHash = bcrypt.hashSync(password, 10);
+        const role = 'viewer';
+
+        await db.run(
+            `INSERT INTO users (user_id, email, password_hash, role, display_name) VALUES (?, ?, ?, ?, ?)`,
+            [userId, email, passwordHash, role, displayName]
+        );
+
+        const token = jwt.sign(
+            { user_id: userId, email, role },
+            SECRET_KEY,
+            { expiresIn: '2h' }
+        );
+
+        console.log(`[Auth] Registered new user: ${email} (${role})`);
+        res.status(201).json({ success: true, token, user: { email, role, id: userId, display_name: displayName } });
+    } catch (err) {
+        console.error(`[Auth] Register Error: ${err.message}`);
+        res.status(500).json({ error: 'Registration failed' });
+    }
+});
+
+app.post('/api/auth/forgot-password', loginLimiter, async (req, res) => {
+    const email = (req.body.email || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Please enter a valid email address' });
+    }
+    console.log(`[Auth] Password reset requested for: ${email}`);
+    res.json({
+        success: true,
+        message: 'If an account exists for that email, contact your workspace administrator to reset your password or sign in with Google/Microsoft SSO.'
+    });
 });
 
 app.get('/api/auth/me', authenticate, (req, res) => {

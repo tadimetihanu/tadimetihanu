@@ -6,7 +6,7 @@ async function test() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 email: 'admin@cloudobjectiq.com',
-                password: 'REDACTED_DEV_PASS'
+                password: process.env.TEST_ADMIN_PASSWORD || ''
             })
         });
         const loginData = await loginRes.json();

@@ -5,7 +5,7 @@ async function test() {
     const loginReq = await fetch('http://localhost:4000/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@cloudobjectiq.com', password: 'REDACTED_DEV_PASS' })
+        body: JSON.stringify({ email: 'admin@cloudobjectiq.com', password: process.env.TEST_ADMIN_PASSWORD || '' })
     });
     const loginData = await loginReq.json();
     if (!loginData.success) throw new Error('Login failed: ' + JSON.stringify(loginData));
