@@ -25,12 +25,22 @@ function resolveAzureConnection(target = {}) {
         }
     } else if (!hasSas) {
         let accountName = explicitName;
-        const accountKey = explicitKey;
+        let accountKey = explicitKey;
+        const looksLikeRawKey = /^[A-Za-z0-9+/]{40,}={0,2}$/.test(connStr);
 
-        if (!accountName && connStr.includes('.blob.core.windows.net')) {
+        if (looksLikeRawKey) {
+            if (!accountKey) accountKey = connStr;
+            if (!accountName) {
+                throw new Error(
+                    'Endpoint URL contains a raw Azure Account Key without an Account Name. ' +
+                    'Paste the full Azure Connection String (DefaultEndpointsProtocol=https;AccountName=<account>;AccountKey=<key>;EndpointSuffix=core.windows.net) ' +
+                    'or set Access Key ID to your Storage Account Name.'
+                );
+            }
+        } else if (!accountName && connStr.includes('.blob.core.windows.net')) {
             const match = connStr.match(/https?:\/\/([^.]+)\.blob\.core\.windows\.net/i);
             if (match) accountName = match[1];
-        } else if (!accountName && connStr && !connStr.includes('.') && !connStr.includes(';')) {
+        } else if (!accountName && connStr && !connStr.includes('.') && !connStr.includes(';') && !connStr.includes('/')) {
             accountName = connStr;
         }
 
