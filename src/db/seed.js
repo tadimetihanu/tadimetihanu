@@ -10,7 +10,10 @@ async function seed() {
 
     // 1. Create Admin User
     const adminEmail = process.env.ADMIN_EMAIL || 'admin@cloudobjectiq.com';
-    const adminPassword = process.env.ADMIN_PASSWORD || 'REDACTED_DEV_PASS';
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword) {
+        throw new Error('ADMIN_PASSWORD environment variable is required to seed admin user');
+    }
     const adminId = crypto.randomUUID();
     const hash = bcrypt.hashSync(adminPassword, 10);
 

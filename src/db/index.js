@@ -429,24 +429,24 @@ async function initDatabase() {
                 await ensureSqliteMigrations();
             }
 
-            // 1. Seed Admin User if none exists (matches login form default 'REDACTED_DEV_PASS' unless ADMIN_PASSWORD env var is set)
+            // 1. Seed initial Admin User only when ADMIN_PASSWORD is explicitly configured
             const adminEmail = process.env.ADMIN_EMAIL || 'admin@cloudobjectiq.com';
-            const adminPass = process.env.ADMIN_PASSWORD || 'REDACTED_DEV_PASS';
-            const adminUser = await get('SELECT user_id, password_hash FROM users WHERE email = ?', [adminEmail]);
+            const adminPass = (process.env.ADMIN_PASSWORD || '').trim();
+            const adminUser = await get('SELECT user_id FROM users WHERE email = ?', [adminEmail]);
             if (!adminUser) {
-                const adminId = crypto.randomUUID();
-                const hash = await bcrypt.hash(adminPass, 10);
-                await run('INSERT INTO users (user_id, email, password_hash, role) VALUES (?, ?, ?, ?)', [
-                    adminId,
-                    adminEmail,
-                    hash,
-                    'admin'
-                ]);
-                console.log(`👤 [Control Plane DB] Seeded default Admin user: ${adminEmail}`);
-            } else if (!process.env.ADMIN_PASSWORD && adminUser.password_hash && bcrypt.compareSync('Admin@123456', adminUser.password_hash)) {
-                const hash = await bcrypt.hash('REDACTED_DEV_PASS', 10);
-                await run('UPDATE users SET password_hash = ? WHERE user_id = ?', [hash, adminUser.user_id]);
-                console.log(`🔑 [Control Plane DB] Synchronized default Admin password for ${adminEmail}`);
+                if (adminPass) {
+                    const adminId = crypto.randomUUID();
+                    const hash = await bcrypt.hash(adminPass, 10);
+                    await run('INSERT INTO users (user_id, email, password_hash, role) VALUES (?, ?, ?, ?)', [
+                        adminId,
+                        adminEmail,
+                        hash,
+                        'admin'
+                    ]);
+                    console.log(`👤 [Control Plane DB] Seeded Admin user: ${adminEmail}`);
+                } else {
+                    console.warn(`⚠️ [Control Plane DB] No Admin user found for ${adminEmail}; set ADMIN_PASSWORD to seed one.`);
+                }
             }
 
             // 2. Seed Default Targets if targets table is empty

@@ -785,11 +785,13 @@ const DEFAULT_TARGETS = [
         target_id: '6c59252c-9112-46f4-a070-9fc548fb8253',
         target_name: 'MinIO Local',
         provider_type: 'minio',
-        endpoint: 'http://127.0.0.1:9000',
+        endpoint: process.env.MINIO_ENDPOINT || 'http://127.0.0.1:9000',
         bucket: 'datalake',
-        credentials: 'minioadmin:minioadmin',
-        access_key: 'minioadmin',
-        secret_key: 'minioadmin',
+        credentials: (process.env.MINIO_ACCESS_KEY && process.env.MINIO_SECRET_KEY)
+            ? `${process.env.MINIO_ACCESS_KEY}:${process.env.MINIO_SECRET_KEY}`
+            : '',
+        access_key: process.env.MINIO_ACCESS_KEY || '',
+        secret_key: process.env.MINIO_SECRET_KEY || '',
         region: 'us-east-1',
         is_active: 1
     },
