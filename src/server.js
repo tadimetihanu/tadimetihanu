@@ -227,6 +227,10 @@ async function handleOAuthLogin(profile, res) {
 
 app.get('/api/auth/google', (req, res, next) => {
     if (!gmailScanner.isGoogleOAuthConfigured()) {
+        const allowMock = process.env.NODE_ENV !== 'production' && !/^https:\/\//i.test(process.env.APP_URL || '');
+        if (!allowMock) {
+            return res.redirect('/?error=google_sso_not_configured');
+        }
         console.log('⚠️ [Auth] Using Mock Google Login (No Client ID provided)');
         return handleOAuthLogin({ id: 'mock-google-123', emails: [{ value: 'mock_google_user@example.com' }], displayName: 'Mock Google User', oauth_provider: 'google' }, res);
     }
@@ -274,6 +278,10 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
 
 app.get('/api/auth/microsoft', (req, res, next) => {
     if (!process.env.MICROSOFT_CLIENT_ID || process.env.MICROSOFT_CLIENT_ID === 'your_microsoft_client_id_here' || process.env.MICROSOFT_CLIENT_ID === 'dummy_id') {
+        const allowMock = process.env.NODE_ENV !== 'production' && !/^https:\/\//i.test(process.env.APP_URL || '');
+        if (!allowMock) {
+            return res.redirect('/?error=microsoft_sso_not_configured');
+        }
         console.log('⚠️ [Auth] Using Mock Microsoft Login (No Client ID provided)');
         return handleOAuthLogin({ id: 'mock-ms-456', userPrincipalName: 'mock_ms_user@example.com', displayName: 'Mock Microsoft User', oauth_provider: 'microsoft' }, res);
     }
