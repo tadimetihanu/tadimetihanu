@@ -555,7 +555,7 @@ async function initSecret(target) {
 
     } else if (type === 'azure' || type === 'adls') {
         await ensureExtension('azure');
-        let connStr = (target.endpoint || '').trim();
+        let connStr = decryptSecret(target.endpoint || '').trim();
         const bucketName = _cleanBucketName(target.bucket) || 'datalake';
         
         // Auto-build connection string if only AccountName and keys were provided

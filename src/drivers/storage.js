@@ -102,15 +102,17 @@ function _formatS3WriteError(err, target, bucketName) {
 }
 
 function getAzureClient(target) {
-    let connStr = target.endpoint || '';
+    let connStr = decryptSecret(target.endpoint || '').trim();
     
-    // 💡 Auto-Switch DFS to BLOB for SDK Handshake compatibility
-    connStr = connStr.replace(/dfs\.core\.windows\.net/g, 'core.windows.net');
+    // Auto-Switch DFS to BLOB for SDK Handshake compatibility
+    connStr = connStr
+        .replace(/\.dfs\.core\.windows\.net/gi, '.blob.core.windows.net')
+        .replace(/EndpointSuffix=dfs\.core\.windows\.net/gi, 'EndpointSuffix=core.windows.net');
 
-    // 🏗️ Build Connection String if only a raw URL or AccountName is provided
-    if (connStr && !connStr.includes('AccountKey=')) {
-        let accountName = target.access_key || '';
-        let accountKey = target.secret_key || '';
+    // Build Connection String if only a raw URL or AccountName is provided
+    if (connStr && !connStr.includes('AccountKey=') && !connStr.includes('SharedAccessSignature=')) {
+        let accountName = decryptSecret(target.access_key || '').trim();
+        let accountKey = decryptSecret(target.secret_key || '').trim();
         
         // Extract account name from URL if possible
         if (!accountName && connStr.includes('.blob.core.windows.net')) {
