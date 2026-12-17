@@ -8,6 +8,7 @@ tmp
 marketing/
 k8s/
 infra/
+!infra/doris/RenderHealth.java
 scripts/
 agent/
 Dockerfile
