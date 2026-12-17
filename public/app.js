@@ -74,11 +74,17 @@ if (_urlParams.get('gmail_error')) {
 if (_urlParams.get('gdrive_connected') === '1') {
     window.history.replaceState({}, document.title, window.location.pathname);
     window.addEventListener('DOMContentLoaded', () => {
-        setTimeout(() => {
-            if (localStorage.getItem('ciq_token') && typeof window.openGoogleDriveModal === 'function') {
-                window.openGoogleDriveModal();
+        setTimeout(async () => {
+            if (localStorage.getItem('ciq_token')) {
+                try {
+                    if (typeof loadTargets === 'function') await loadTargets();
+                    const gTarget = (_targets || []).find(t => ['gdrive', 'googledrive', 'drive'].includes((t.provider_type || '').toLowerCase()));
+                    if (gTarget && typeof window.selectTarget === 'function') {
+                        window.selectTarget(gTarget.target_id);
+                    }
+                } catch (_) {}
                 if (typeof showToast === 'function') {
-                    showToast('Google Drive connected successfully!', 'success');
+                    showToast('Google Drive connected successfully and ready as a Target!', 'success');
                 }
             }
         }, 400);
@@ -101,8 +107,12 @@ let _user = null;
 let _targets = [];
 let _activeTargetId = null;
 let _allFiles = [];
+let _renderedFiles = [];
 let _activeTypeFilter = 'all';
 let _selectedFile = null;
+let _activeDriveFolderId = 'root';
+let _activeDriveFolderName = 'Root';
+let _activeDriveSearch = '';
 let _currentSchema = [];
 let chartInstance = null;
 let _pinnedItems = [];
@@ -2431,24 +2441,87 @@ function renderTargets() {
     });
 }
 
-window.selectTarget = (id) => { _activeTargetId = id; _selectedFile = null; renderTargets(); loadFiles(); };
+function isGoogleDriveTarget(target) {
+    return Boolean(target && ['gdrive', 'googledrive', 'drive'].includes((target.provider_type || '').toLowerCase()));
+}
+
+window.selectTarget = (id) => {
+    _activeTargetId = id;
+    _selectedFile = null;
+    const t = _targets.find(x => x.target_id === id);
+    _activeDriveFolderId = (t && t.bucket ? t.bucket : 'root') || 'root';
+    _activeDriveFolderName = _activeDriveFolderId === 'root' ? 'Root' : _activeDriveFolderId;
+    _activeDriveSearch = '';
+    const searchEl = document.getElementById('gdrive-target-search');
+    if (searchEl) searchEl.value = '';
+    renderTargets();
+    loadFiles();
+};
+
+window.openActiveDriveFolder = (folderId, folderName) => {
+    _activeDriveFolderId = folderId || 'root';
+    _activeDriveFolderName = folderName || (_activeDriveFolderId === 'root' ? 'Root' : _activeDriveFolderId);
+    loadFiles();
+};
+
+window.searchActiveDriveTarget = () => {
+    const searchEl = document.getElementById('gdrive-target-search');
+    _activeDriveSearch = searchEl ? searchEl.value.trim() : '';
+    loadFiles();
+};
 
 async function loadFiles() {
     const list = document.getElementById('browser-list');
     if (!list) return;
+    const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
+    const isGDrive = isGoogleDriveTarget(activeTarget);
+    const driveBar = document.getElementById('gdrive-target-bar');
+    if (driveBar) {
+        driveBar.style.display = isGDrive ? 'block' : 'none';
+        if (isGDrive) {
+            const folderLabel = document.getElementById('gdrive-target-folder-label');
+            const rootBtn = document.getElementById('gdrive-target-root-btn');
+            const defaultRoot = (activeTarget.bucket || 'root').trim() || 'root';
+            if (folderLabel) folderLabel.textContent = _activeDriveFolderName || 'Root';
+            if (rootBtn) rootBtn.style.display = _activeDriveFolderId !== defaultRoot ? 'inline-block' : 'none';
+        }
+    }
+
     list.innerHTML = '<li style="text-align:center; padding:15px; color:var(--text-muted);">⌛ Scanning...</li>';
     try {
-        const data = await apiFetch(`/api/files/${_activeTargetId}`);
+        let url = `/api/files/${_activeTargetId}`;
+        if (isGDrive) {
+            const params = new URLSearchParams();
+            if (_activeDriveFolderId) params.set('folderId', _activeDriveFolderId);
+            if (_activeDriveSearch) params.set('q', _activeDriveSearch);
+            url += `?${params.toString()}`;
+        }
+        const data = await apiFetch(url);
         if (data.success) {
             _allFiles = data.files;
+            if (isGDrive && driveBar) {
+                const pill = document.getElementById('gdrive-target-status-pill');
+                const btn = document.getElementById('gdrive-target-connect-btn');
+                if (data.driveStatus && data.driveStatus.connected) {
+                    if (pill) {
+                        pill.textContent = `🟢 Live: ${data.driveStatus.userEmail || 'Connected'}`;
+                        pill.style.color = '#166534';
+                    }
+                    if (btn) btn.textContent = '🔄 Reconnect';
+                } else {
+                    if (pill) {
+                        pill.textContent = '⚪ Demo Cache (Not Connected)';
+                        pill.style.color = '#92400e';
+                    }
+                    if (btn) btn.textContent = '🔗 Connect';
+                }
+            }
             renderFileList(_allFiles);
         } else {
-            const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
-            const isGDrive = activeTarget && ['gdrive', 'googledrive', 'drive'].includes((activeTarget.provider_type || '').toLowerCase());
             if (isGDrive) {
                 list.innerHTML = `<li style="padding:12px; font-size:0.78rem; color:#9a3412; background:#fff7ed; border-radius:8px; border:1px solid #fed7aa;">
                     <div style="font-weight:700; margin-bottom:6px;">⚠️ ${escapeGmailHtml(data.error || 'Google Drive access required')}</div>
-                    <button type="button" class="btn btn-primary" onclick="window.openGoogleDriveModal()" style="font-size:0.72rem; padding:4px 10px; background:#2563eb; border-color:#2563eb; color:white;">📁 Open Google Drive Access</button>
+                    <button type="button" class="btn btn-primary" onclick="window.connectGoogleDrive()" style="font-size:0.72rem; padding:4px 10px; background:#2563eb; border-color:#2563eb; color:white;">🔗 Connect Google Drive</button>
                 </li>`;
             } else {
                 list.innerHTML = `<li style="color:var(--error); padding:10px;">${escapeGmailHtml(data.error || 'Access Error')}</li>`;
@@ -2472,6 +2545,8 @@ function renderFileList(files) {
         filtered = files.filter(f => f.name.toLowerCase().endsWith('.' + _activeTypeFilter));
     }
 
+    _renderedFiles = filtered;
+
     if (filtered.length === 0) {
         if (!_activeTypeFilter) {
             list.innerHTML = `<li style="padding:15px; color:var(--text-muted); font-size:0.75rem; text-align:center;">No files to display. Select a filter to view files.</li>`;
@@ -2481,28 +2556,75 @@ function renderFileList(files) {
         return;
     }
 
-    list.innerHTML = filtered.map(f => {
+    const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
+    const isGDrive = isGoogleDriveTarget(activeTarget);
+
+    list.innerHTML = filtered.map((f, idx) => {
         const ext = f.name.split('.').pop().toLowerCase();
+        const mime = (f.mimeType || '').toLowerCase();
         let icon = '📄';
-        if (ext === 'iceberg' || f.name.toLowerCase().includes('iceberg') || (f.format && f.format.toLowerCase() === 'iceberg')) icon = '🧊';
+        if (f.isFolder || mime === 'application/vnd.google-apps.folder') icon = '📁';
+        else if (ext === 'iceberg' || f.name.toLowerCase().includes('iceberg') || (f.format && f.format.toLowerCase() === 'iceberg')) icon = '🧊';
         else if (ext === 'parquet') icon = '✨';
         else if (ext === 'orc') icon = '🐘';
-        else if (ext === 'csv') icon = '📊';
+        else if (ext === 'csv' || mime.includes('spreadsheet')) icon = '📊';
         else if (ext === 'json') icon = '📦';
+        else if (ext === 'pdf' || mime.includes('pdf')) icon = '📕';
+        else if (mime.includes('document') || ext === 'docx' || ext === 'doc') icon = '📘';
+        else if (mime.includes('image')) icon = '🖼️';
+
+        const isFolder = Boolean(f.isFolder || mime === 'application/vnd.google-apps.folder');
+        const safeDisplayName = escapeGmailHtml(f.name);
+        const canDocMl = isGDrive && !isFolder && (
+            mime.startsWith('application/vnd.google-apps.') ||
+            mime.includes('pdf') ||
+            mime.startsWith('text/') ||
+            ['pdf', 'docx', 'txt', 'md', 'csv', 'tsv', 'json', 'log', 'yaml', 'yml', 'xml', 'html', 'htm'].includes(ext)
+        );
         
         return `<li style="padding:10px 12px; font-size:0.8rem; border-radius:8px; display:flex; gap:10px; align-items:center; justify-content: space-between; border-bottom:1px solid var(--border);">
-            <div onclick="window.selectFileForQuery('${f.name}')" style="display:flex; gap:10px; align-items:center; cursor:pointer; flex-grow: 1;">
-                <span style="font-size:1rem;">${icon}</span> <span style="word-break: break-all;">${f.name}</span>
+            <div onclick="window.handleExplorerFileClick(${idx})" style="display:flex; gap:10px; align-items:center; cursor:pointer; flex-grow: 1; min-width:0;">
+                <span style="font-size:1rem;">${icon}</span> <span style="word-break: break-all; ${isFolder ? 'font-weight:700; color:#1d4ed8;' : ''}">${safeDisplayName}</span>
             </div>
-            <button onclick="window.downloadFile(event, '${f.name}')" style="padding: 4px 8px; border-radius: 4px; background: transparent; border: 1px solid var(--border); color: inherit; cursor:pointer;" title="Download File">📥</button>
+            <div style="display:flex; gap:4px; flex-shrink:0;">
+                ${canDocMl && f.id && !String(f.id).startsWith('gdrive-file-') && !String(f.id).startsWith('gdrive-cached-') ? `<button onclick="window.analyzeExplorerDriveFile(event, ${idx})" style="padding: 4px 7px; border-radius: 4px; background: transparent; border: 1px solid #c7d2fe; color: #4338ca; cursor:pointer;" title="Analyze with Document ML">🧠</button>` : ''}
+                ${!isFolder ? `<button onclick="window.downloadFile(event, ${idx})" style="padding: 4px 8px; border-radius: 4px; background: transparent; border: 1px solid var(--border); color: inherit; cursor:pointer;" title="Download File">📥</button>` : ''}
+            </div>
         </li>`;
     }).join('');
 }
 
-window.downloadFile = function(e, fileName) {
+window.handleExplorerFileClick = (idx) => {
+    const f = _renderedFiles[idx];
+    if (!f) return;
+    const mime = (f.mimeType || '').toLowerCase();
+    if (f.isFolder || mime === 'application/vnd.google-apps.folder') {
+        window.openActiveDriveFolder(f.id, f.name);
+        return;
+    }
+    window.selectFileForQuery(f.name, f);
+};
+
+window.analyzeExplorerDriveFile = async (e, idx) => {
+    e.stopPropagation();
+    const f = _renderedFiles[idx];
+    if (!f) return;
+    await window.openGoogleDriveModal();
+    window._gdriveListedFiles = _renderedFiles;
+    if (typeof window.analyzeGoogleDriveFileWithMl === 'function') {
+        await window.analyzeGoogleDriveFileWithMl(f.id);
+    }
+};
+
+window.downloadFile = function(e, fileNameOrIdx) {
     e.stopPropagation();
     if (!_activeTargetId) return;
-    const url = `/api/download/${_activeTargetId}?fileName=${encodeURIComponent(fileName)}`;
+    const fileObj = typeof fileNameOrIdx === 'number' ? _renderedFiles[fileNameOrIdx] : null;
+    const fileName = fileObj ? fileObj.name : String(fileNameOrIdx || '');
+    const fileId = fileObj && fileObj.id && !String(fileObj.id).startsWith('gdrive-file-') && !String(fileObj.id).startsWith('gdrive-cached-') ? fileObj.id : '';
+    let url = `/api/download/${_activeTargetId}?fileName=${encodeURIComponent(fileName)}`;
+    if (fileId) url += `&fileId=${encodeURIComponent(fileId)}`;
+    if (_activeDriveFolderId) url += `&folderId=${encodeURIComponent(_activeDriveFolderId)}`;
     
     fetch(url, {
         headers: {
@@ -2515,12 +2637,16 @@ window.downloadFile = function(e, fileName) {
             try { const err = await res.json(); msg = err.error || msg; } catch(e){}
             throw new Error(msg);
         }
-        return res.blob();
+        const disp = res.headers.get('Content-Disposition') || '';
+        const match = disp.match(/filename="?([^"]+)"?/i);
+        const suggestedName = match ? match[1] : fileName;
+        const blob = await res.blob();
+        return { blob, suggestedName };
     })
-    .then(blob => {
+    .then(({ blob, suggestedName }) => {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = fileName;
+        a.download = suggestedName;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -2554,23 +2680,27 @@ window.filterByType = function(type) {
     renderFileList(_allFiles);
 }
 
-window.selectFileForQuery = (name) => {
+window.selectFileForQuery = (name, fileMeta = null) => {
     _selectedFile = name;
-    const target = _targets.find(t => t.target_id === _activeTargetId);
-    const prefix = target ? (target.base_uri || '') : '';
     const ext = name.split('.').pop().toLowerCase();
-    let sql = `SELECT * FROM '${name}' LIMIT 100;`;
+    const mime = (fileMeta?.mimeType || '').toLowerCase();
+    const safeName = name.replace(/'/g, "''");
+    let sql = `SELECT * FROM '${safeName}' LIMIT 100;`;
     if (ext === 'iceberg' || name.toLowerCase().includes('iceberg')) {
-        sql = `SELECT * FROM iceberg_scan('${name}') LIMIT 100;`;
-    } else if (ext === 'parquet') sql = `SELECT * FROM read_parquet('${name}') LIMIT 100;`;
-    else if (ext === 'csv') sql = `SELECT * FROM read_csv_auto('${name}') LIMIT 100;`;
-    else if (ext === 'json') sql = `SELECT * FROM read_json_auto('${name}') LIMIT 100;`;
-    else if (ext === 'orc') sql = `SELECT * FROM read_orc('${name}') LIMIT 100;`;
+        sql = `SELECT * FROM iceberg_scan('${safeName}') LIMIT 100;`;
+    } else if (ext === 'parquet') sql = `SELECT * FROM read_parquet('${safeName}') LIMIT 100;`;
+    else if (ext === 'csv') sql = `SELECT * FROM read_csv_auto('${safeName}') LIMIT 100;`;
+    else if (mime === 'application/vnd.google-apps.spreadsheet') {
+        const csvName = safeName.toLowerCase().endsWith('.csv') ? safeName : `${safeName}.csv`;
+        sql = `SELECT * FROM read_csv_auto('${csvName}') LIMIT 100;`;
+    }
+    else if (ext === 'json') sql = `SELECT * FROM read_json_auto('${safeName}') LIMIT 100;`;
+    else if (ext === 'orc') sql = `SELECT * FROM read_orc('${safeName}') LIMIT 100;`;
     document.getElementById('query-editor').value = sql;
-    window.inspectFile(name, _activeTargetId);
+    window.inspectFile(name, _activeTargetId, fileMeta?.mimeType || '');
 };
 
-window.inspectFile = async (fileName, targetId) => {
+window.inspectFile = async (fileName, targetId, mimeType = '') => {
     const panel = document.getElementById('schema-panel');
     const loading = document.getElementById('schema-loading');
     const columns = document.getElementById('schema-columns');
@@ -2582,7 +2712,9 @@ window.inspectFile = async (fileName, targetId) => {
     queryBtn.style.display = 'none';
     document.getElementById('schema-file-name').innerText = fileName;
     try {
-        const data = await apiFetch(`/api/schema/${targetId}?fileName=${encodeURIComponent(fileName)}`);
+        let schemaUrl = `/api/schema/${targetId}?fileName=${encodeURIComponent(fileName)}`;
+        if (mimeType) schemaUrl += `&mimeType=${encodeURIComponent(mimeType)}`;
+        const data = await apiFetch(schemaUrl);
         if (data.success) {
             loading.style.display = 'none';
             columns.style.display = 'block';
@@ -3436,19 +3568,50 @@ window.filterSavedQueries = (query) => {
 // duplicate filterByType removed
 
 // ── Settings & Connection Management ──
+let _activeSettingsTab = 'minio';
+
 window.openSettings = () => {
     loadSettingsFromStorage();
     document.getElementById('settings-modal').style.display = 'flex';
+    refreshSettingsGdriveStatus();
 };
 window.closeSettings = () => document.getElementById('settings-modal').style.display = 'none';
 window.closeSettingsModal = (e) => { if (e.target.id === 'settings-modal') window.closeSettings(); };
 
+async function refreshSettingsGdriveStatus() {
+    const statusEl = document.getElementById('cfg-gdrive-oauth-status');
+    const btnEl = document.getElementById('cfg-gdrive-connect-btn');
+    if (!statusEl) return;
+    try {
+        const res = await apiFetch('/api/gdrive/status');
+        if (res?.connected && res?.driveApiEnabled && res?.hasDriveScope) {
+            statusEl.textContent = `🟢 Connected as ${res.userEmail || 'Google Drive'}`;
+            statusEl.style.color = '#166534';
+            if (btnEl) btnEl.textContent = '🔄 Reconnect Google Drive';
+        } else if (res?.connected && res?.error) {
+            statusEl.textContent = `⚠️ ${res.error}`;
+            statusEl.style.color = '#9a3412';
+            if (btnEl) btnEl.textContent = '🔄 Reconnect Google Drive';
+        } else {
+            statusEl.textContent = res?.oauthConfigured
+                ? '⚪ Not connected yet — click Connect Google Drive to authorize.'
+                : '⚪ Using local/demo Drive cache (configure Google OAuth or Service Account for live Drive).';
+            statusEl.style.color = 'var(--text-muted)';
+            if (btnEl) btnEl.textContent = '🔗 Connect Google Drive';
+        }
+    } catch (_) {
+        statusEl.textContent = '⚪ Could not verify Google Drive OAuth status.';
+    }
+}
+
 window.switchSettingsTab = (tab) => {
-    ['minio', 'minio2', 's3', 'azure', 'adls'].forEach(t => {
+    _activeSettingsTab = tab;
+    ['minio', 'minio2', 's3', 'azure', 'adls', 'gdrive'].forEach(t => {
         const el = document.getElementById('settings-tab-' + t);
-        if (el) el.style.display = t === tab ? (t === 'azure' || t === 'adls' ? 'flex' : 'grid') : 'none';
+        if (el) el.style.display = t === tab ? (t === 'azure' || t === 'adls' || t === 'gdrive' ? 'flex' : 'grid') : 'none';
         document.getElementById('tab-btn-' + t)?.classList.toggle('active', t === tab);
     });
+    if (tab === 'gdrive') refreshSettingsGdriveStatus();
 };
 
 const CFG_KEY = 'ciq_connection_cfg';
@@ -3465,10 +3628,14 @@ function loadSettingsFromStorage() {
         set('cfg-azure-container', s.azure?.container);
         set('cfg-adls-connstr', s.adls?.connstr);
         set('cfg-adls-container', s.adls?.container);
+        set('cfg-gdrive-name', s.gdrive?.name);
+        set('cfg-gdrive-folder', s.gdrive?.folder);
     } catch(e) {}
 }
 
 window.saveSettings = async () => {
+    const gdriveName = (document.getElementById('cfg-gdrive-name')?.value || 'Google Drive').trim();
+    const gdriveFolder = (document.getElementById('cfg-gdrive-folder')?.value || 'root').trim() || 'root';
     const cfg = {
         minio: {
             endpoint: document.getElementById('cfg-minio-endpoint')?.value,
@@ -3484,10 +3651,30 @@ window.saveSettings = async () => {
         adls: {
             connstr: document.getElementById('cfg-adls-connstr')?.value,
             container: document.getElementById('cfg-adls-container')?.value,
+        },
+        gdrive: {
+            name: gdriveName,
+            folder: gdriveFolder
         }
     };
     localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
-    // Implementation for saving to server if needed
+    if (_activeSettingsTab === 'gdrive') {
+        try {
+            const res = await apiFetch('/api/gdrive/ensure-target', {
+                method: 'POST',
+                body: JSON.stringify({ target_name: gdriveName, folderId: gdriveFolder })
+            });
+            window.closeSettings();
+            await loadTargets();
+            if (res?.target?.target_id) {
+                window.selectTarget(res.target.target_id);
+            }
+            if (typeof showToast === 'function') showToast('Google Drive target saved & activated!', 'success');
+            return;
+        } catch (err) {
+            if (typeof showToast === 'function') showToast('Could not save Google Drive target: ' + err.message, 'error');
+        }
+    }
     window.closeSettings();
     loadTargets();
 };
@@ -3497,13 +3684,67 @@ window.testConnection = async () => {
     btn.disabled = true;
     btn.innerText = '⏳ Testing...';
     try {
-        // Simple test against the active tab's config
+        if (_activeSettingsTab === 'gdrive') {
+            const res = await apiFetch('/api/gdrive/status');
+            const statusBox = document.getElementById('test-status-gdrive');
+            if (res?.connected && res?.driveApiEnabled && res?.hasDriveScope) {
+                if (statusBox) statusBox.innerHTML = `<span style="color:#10b981;">✅ Connected to Google Drive (${escapeGmailHtml(res.userEmail || 'Authorized')})</span>`;
+                alert(`✅ Connected to Google Drive (${res.userEmail || 'Authorized'})!`);
+            } else if (res?.error) {
+                if (statusBox) statusBox.innerHTML = `<span style="color:#ef4444;">⚠️ ${escapeGmailHtml(res.error)}</span>`;
+                alert('⚠️ ' + res.error);
+            } else {
+                if (statusBox) statusBox.innerHTML = '<span style="color:#d97706;">⚪ Not connected to Google OAuth yet. Click "Connect Google Drive".</span>';
+                alert('⚪ Google Drive OAuth is not connected yet. Click "Connect Google Drive" above to authorize.');
+            }
+            return;
+        }
+
+        let payload;
+        if (_activeSettingsTab === 'minio') {
+            payload = {
+                type: 's3',
+                endpoint: document.getElementById('cfg-minio-endpoint')?.value,
+                bucket: document.getElementById('cfg-minio-bucket')?.value,
+                region: document.getElementById('cfg-minio-region')?.value,
+                credentials: `${document.getElementById('cfg-minio-access')?.value || ''}:${document.getElementById('cfg-minio-secret')?.value || ''}`
+            };
+        } else if (_activeSettingsTab === 'minio2') {
+            payload = {
+                type: 's3',
+                endpoint: document.getElementById('cfg-minio2-endpoint')?.value,
+                bucket: document.getElementById('cfg-minio2-bucket')?.value,
+                region: document.getElementById('cfg-minio2-region')?.value,
+                credentials: `${document.getElementById('cfg-minio2-access')?.value || ''}:${document.getElementById('cfg-minio2-secret')?.value || ''}`
+            };
+        } else if (_activeSettingsTab === 's3') {
+            payload = {
+                type: 's3',
+                endpoint: document.getElementById('cfg-s3-endpoint')?.value,
+                bucket: document.getElementById('cfg-s3-bucket')?.value,
+                region: document.getElementById('cfg-s3-region')?.value,
+                credentials: `${document.getElementById('cfg-s3-access')?.value || ''}:${document.getElementById('cfg-s3-secret')?.value || ''}`
+            };
+        } else if (_activeSettingsTab === 'adls') {
+            payload = {
+                type: 'adls',
+                endpoint: document.getElementById('cfg-adls-connstr')?.value,
+                bucket: document.getElementById('cfg-adls-container')?.value
+            };
+        } else {
+            payload = {
+                type: 'azure',
+                endpoint: document.getElementById('cfg-azure-connstr')?.value,
+                bucket: document.getElementById('cfg-azure-container')?.value
+            };
+        }
+
         const data = await apiFetch('/api/admin/test-connection', {
             method: 'POST',
-            body: JSON.stringify({ type: 'azure', endpoint: document.getElementById('cfg-azure-connstr').value, bucket: document.getElementById('cfg-azure-container').value })
+            body: JSON.stringify(payload)
         });
         alert(data.success ? "✅ Connection Successful!" : "❌ Connection Failed: " + data.error);
-    } catch (err) { alert("❌ Request Failed"); }
+    } catch (err) { alert("❌ Request Failed: " + (err.message || 'Unknown error')); }
     finally { btn.disabled = false; btn.innerText = '🔌 Test Connection'; }
 };
 
@@ -3870,6 +4111,10 @@ async function _uploadLargeFileChunked(targetId, file, relativePath, statusEl, f
         fd.append('totalChunks', String(totalChunks));
         fd.append('totalSize', String(file.size));
         fd.append('mimeType', file.type || 'application/octet-stream');
+        const activeTargetObj = _targets.find(t => t.target_id === targetId);
+        if (isGoogleDriveTarget(activeTargetObj) && _activeDriveFolderId) {
+            fd.append('folderId', _activeDriveFolderId);
+        }
 
         const res = await fetch(`/api/upload-chunk/${targetId}`, {
             method: 'POST',
@@ -3953,6 +4198,10 @@ window.uploadFiles = async (rawFiles) => {
 
             status.innerText = `⏳ Uploading ${Math.min(uploadedCount + currentBatch.length, queue.length)} / ${queue.length} file(s)...`;
             const formData = new FormData();
+            const activeTargetObj = _targets.find(t => t.target_id === targetId);
+            if (isGoogleDriveTarget(activeTargetObj) && _activeDriveFolderId) {
+                formData.append('folderId', _activeDriveFolderId);
+            }
             for (const entry of currentBatch) {
                 const cleanName = entry.file.name || entry.relativePath.split('/').pop() || 'file.bin';
                 formData.append('files', entry.file, cleanName);
@@ -4330,9 +4579,16 @@ window.handleTargetTypeChange = (type) => {
     const regionInput = document.getElementById('tgt-region');
 
     if (type === 'gdrive') {
+        const accessLabel = document.getElementById('lbl-access');
+        const secretLabel = document.getElementById('lbl-secret');
+        const endpointLabel = document.getElementById('lbl-endpoint');
+        if (endpointLabel) endpointLabel.innerText = 'Google Drive API Endpoint';
         if (endpointInput && !endpointInput.value) endpointInput.value = 'https://www.googleapis.com/drive/v3';
         if (bucketLabel) bucketLabel.innerText = 'Folder ID (or root)';
         if (bucketInput && !bucketInput.value) bucketInput.value = 'root';
+        if (accessLabel) accessLabel.innerText = 'OAuth Client ID (Optional — leave blank for Google Sign-In)';
+        if (secretLabel) secretLabel.innerText = 'Service Account JSON or Client Secret:RefreshToken (Optional)';
+        if (regionInput && !regionInput.value) regionInput.value = 'global';
     } else if (type === 'github') {
         if (endpointInput && !endpointInput.value) endpointInput.value = 'https://api.github.com';
         if (bucketLabel) bucketLabel.innerText = 'Repository (Owner/Repo)';

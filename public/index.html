@@ -396,6 +396,23 @@
                     <button class="type-chip" onclick="window.filterByType('csv')">📊 CSV</button>
                     <button class="type-chip" onclick="window.filterByType('json')">📦 JSON</button>
                 </div>
+                <div id="gdrive-target-bar" style="display:none; margin-bottom:10px; padding:10px; border-radius:10px; border:1px solid #bfdbfe; background:#eff6ff; font-size:0.74rem;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                        <span id="gdrive-target-status-pill" style="font-weight:700; color:#1e40af;">📁 Google Drive</span>
+                        <div style="display:flex; gap:5px; align-items:center;">
+                            <button type="button" id="gdrive-target-connect-btn" class="btn btn-primary" onclick="window.connectGoogleDrive()" style="font-size:0.68rem; padding:3px 8px; background:#2563eb; border-color:#2563eb; color:white;">🔗 Connect</button>
+                            <button type="button" class="btn btn-secondary" onclick="window.openGoogleDriveModal()" style="font-size:0.68rem; padding:3px 8px;" title="Open full Drive Explorer & Document ML">🧠 Drive ML</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:5px; align-items:center; margin-bottom:6px;">
+                        <input id="gdrive-target-search" type="text" placeholder="Search Drive files..." onkeydown="if(event.key==='Enter') window.searchActiveDriveTarget()" style="flex:1; min-width:0; padding:4px 7px; font-size:0.72rem; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a;">
+                        <button type="button" class="btn btn-secondary" onclick="window.searchActiveDriveTarget()" style="font-size:0.68rem; padding:4px 8px;">🔍</button>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:0.69rem; color:#475569;">
+                        <span>Folder: <strong id="gdrive-target-folder-label" style="color:#1d4ed8;">Root</strong></span>
+                        <button type="button" id="gdrive-target-root-btn" class="btn btn-secondary" onclick="window.openActiveDriveFolder('root', 'Root')" style="display:none; font-size:0.66rem; padding:2px 6px;">↩ Root</button>
+                    </div>
+                </div>
                 <ul id="browser-list" class="browser-list" style="margin-bottom: 20px;"></ul>
                 <div class="upload-area" style="border:1px dashed var(--border); border-radius:12px; padding:15px; text-align:center;" ondragover="event.preventDefault(); this.style.borderColor='#0284c7';" ondragleave="this.style.borderColor='var(--border)';" ondrop="window.handleUploadDrop(event, this)">
                     <p style="margin: 0; font-size: 0.75rem;">Drop files or folders to upload</p>
@@ -1337,6 +1354,7 @@
                 <button class="cfg-tab" id="tab-btn-s3" onclick="switchSettingsTab('s3')">S3 Cloud</button>
                 <button class="cfg-tab" id="tab-btn-azure" onclick="switchSettingsTab('azure')">Azure</button>
                 <button class="cfg-tab" id="tab-btn-adls" onclick="switchSettingsTab('adls')">ADLS</button>
+                <button class="cfg-tab" id="tab-btn-gdrive" onclick="switchSettingsTab('gdrive')">📁 Google Drive</button>
             </div>
 
             <!-- Scrollable body: wraps both tabs -->
@@ -1416,6 +1434,22 @@
                 <div><label class="cfg-lbl">Container Name</label>
                     <input id="cfg-adls-container" class="cfg-input" placeholder="my-lake-container"></div>
                 <div id="test-status-adls" class="conn-status"></div>
+            </div>
+
+            <!-- Google Drive Target Tab -->
+            <div id="settings-tab-gdrive" style="padding:20px 24px; display:none; gap:12px; font-size:0.85rem; flex-direction:column;">
+                <div style="background:rgba(37,99,235,0.08); border:1px solid rgba(37,99,235,0.25); border-radius:10px; padding:12px; font-size:0.75rem; color:var(--text); line-height:1.5; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div>
+                        <div style="font-weight:700; color:#1d4ed8;">📁 Google Drive Files Access Target</div>
+                        <div id="cfg-gdrive-oauth-status" style="color:var(--text-muted); margin-top:2px;">Checking Google Drive connection status...</div>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="cfg-gdrive-connect-btn" onclick="window.connectGoogleDrive()" style="font-size:0.74rem; padding:6px 12px; background:#2563eb; border-color:#2563eb; color:white;">🔗 Connect Google Drive</button>
+                </div>
+                <div><label class="cfg-lbl">Target Name</label>
+                    <input id="cfg-gdrive-name" class="cfg-input" value="Google Drive" placeholder="Google Drive"></div>
+                <div><label class="cfg-lbl">Root Folder ID (leave as <code>root</code> for My Drive)</label>
+                    <input id="cfg-gdrive-folder" class="cfg-input" value="root" placeholder="root"></div>
+                <div id="test-status-gdrive" class="conn-status"></div>
             </div>
 
             </div><!-- end scrollable body -->

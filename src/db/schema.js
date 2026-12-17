@@ -821,13 +821,13 @@ const DEFAULT_TARGETS = [
     },
     {
         target_id: '24ed18a4-4498-4769-b513-0ef7087c8084',
-        target_name: 'Enterprise Google Drive Lake',
+        target_name: 'Google Drive',
         provider_type: 'gdrive',
         endpoint: 'https://www.googleapis.com/drive/v3',
         bucket: 'root',
-        credentials: 'demo-service-account:demo-private-key',
-        access_key: 'demo-service-account',
-        secret_key: 'demo-private-key',
+        credentials: '',
+        access_key: '',
+        secret_key: '',
         region: 'global',
         is_active: 1
     }

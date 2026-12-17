@@ -449,8 +449,8 @@ async function initDatabase() {
                 }
             }
 
-            // 2. Seed Default Targets if targets table is empty
-            const existingTargets = await all('SELECT target_id, credentials, access_key, secret_key FROM targets');
+            // 2. Seed Default Targets if targets table is empty, and ensure Google Drive is available as a target
+            const existingTargets = await all('SELECT target_id, provider_type, credentials, access_key, secret_key FROM targets');
             if (existingTargets.length === 0) {
                 for (const t of DEFAULT_TARGETS) {
                     await run(`
@@ -460,6 +460,17 @@ async function initDatabase() {
                 }
                 console.log(`🎯 [Control Plane DB] Seeded ${DEFAULT_TARGETS.length} default cloud targets`);
             } else {
+                const hasGdriveTarget = existingTargets.some(r => ['gdrive', 'googledrive'].includes(String(r.provider_type || '').toLowerCase()));
+                if (!hasGdriveTarget) {
+                    const gdriveDefault = DEFAULT_TARGETS.find(t => t.provider_type === 'gdrive');
+                    if (gdriveDefault) {
+                        await run(`
+                            INSERT INTO targets (target_id, target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, is_active)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        `, [gdriveDefault.target_id, gdriveDefault.target_name, gdriveDefault.provider_type, gdriveDefault.endpoint, gdriveDefault.bucket, gdriveDefault.credentials, gdriveDefault.access_key, gdriveDefault.secret_key, gdriveDefault.region, gdriveDefault.is_active]);
+                        console.log(`📁 [Control Plane DB] Added default Google Drive target (${gdriveDefault.target_name})`);
+                    }
+                }
                 // Backfill access_key / secret_key on any existing targets that only stored credentials
                 for (const row of existingTargets) {
                     if (row.credentials && (!row.access_key && !row.secret_key)) {

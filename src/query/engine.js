@@ -729,8 +729,9 @@ async function runQuery(userId, sql, targetId, options = {}) {
             } else if (localSamplePath && (isLocalTarget || !row)) {
                 physicalUri = localSamplePath;
             } else {
-                const prefix = target.provider_type === 'azure' || target.provider_type === 'adls' ? 'az://' : 's3://';
-                const cleanBkt = _cleanBucketName(target.bucket) || 'datalake';
+                const pType = (target.provider_type || '').toLowerCase();
+                const prefix = (pType === 'azure' || pType === 'adls') ? 'az://' : (pType === 'gdrive' || pType === 'googledrive') ? 'gdrive://' : 's3://';
+                const cleanBkt = _cleanBucketName(target.bucket) || (pType === 'gdrive' || pType === 'googledrive' ? 'root' : 'datalake');
                 physicalUri = prefix + cleanBkt + '/' + logicalName.replace(/^\/+/, '');
             }
 
@@ -765,7 +766,7 @@ async function runQuery(userId, sql, targetId, options = {}) {
 
             // Handle Google Drive file caching and path transformation
             if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
-                const fileRefMatches = sql.match(/['"](gdrive:\/\/[^'"]+|[^'"]+\.(?:parquet|csv|json|orc|tsv|txt))['"]/gi) || [];
+                const fileRefMatches = executableSql.match(/['"](gdrive:\/\/[^'"]+|[^'"]+\.(?:parquet|csv|json|orc|tsv|txt))['"]/gi) || [];
                 for (const matchStr of fileRefMatches) {
                     const rawPath = matchStr.replace(/^['"]|['"]$/g, '');
                     const filename = path.basename(rawPath);
@@ -773,7 +774,7 @@ async function runQuery(userId, sql, targetId, options = {}) {
                     if (!localCached || !fs.existsSync(localCached)) {
                         const targetDest = path.join(gdrive.CACHE_DIR, filename);
                         try {
-                            await gdrive.downloadFile(target, filename, targetDest);
+                            await gdrive.downloadFile(target, filename, targetDest, { userId });
                             localCached = targetDest;
                         } catch (err) {
                             console.warn(`[GDrive Engine] Could not download ${filename} on demand:`, err.message);

@@ -31,7 +31,7 @@ const MicrosoftStrategy = require('passport-microsoft').Strategy;
 const session = require('express-session');
 const os = require('os');
 const db = require('./db');
-const { listFiles, uploadFile, uploadStream } = require('./drivers/storage');
+const { listFiles, uploadFile, uploadStream, getTarget } = require('./drivers/storage');
 const { encrypt, decrypt } = require('./utils/crypto');
 const { resolveAzureConnection } = require('./utils/azure_conn');
 const { initDuckDB, runQuery, calculateCost, invalidateCachedFile, validateQueryAgainstDuckDB } = require('./query/engine');
@@ -186,6 +186,43 @@ function sanitizeBigInt(obj) {
     return obj;
 }
 
+async function ensureGoogleDriveTargetForUser(userId, options = {}) {
+    let target = await db.get("SELECT * FROM targets WHERE LOWER(provider_type) IN ('gdrive', 'googledrive') LIMIT 1");
+    const desiredName = (options.targetName || '').trim() || 'Google Drive';
+    const desiredBucket = (options.folderId || '').trim() || 'root';
+
+    if (!target) {
+        const preferredId = '24ed18a4-4498-4769-b513-0ef7087c8084';
+        const idCollision = await db.get('SELECT target_id FROM targets WHERE target_id = ?', [preferredId]);
+        const targetId = idCollision ? crypto.randomUUID() : preferredId;
+        await db.run(`
+            INSERT INTO targets (target_id, target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, is_active)
+            VALUES (?, ?, 'gdrive', 'https://www.googleapis.com/drive/v3', ?, '', '', '', 'global', 1)
+        `, [targetId, desiredName, desiredBucket]);
+        target = await db.get('SELECT * FROM targets WHERE target_id = ?', [targetId]);
+    } else if (options.allowUpdate && (options.targetName || options.folderId)) {
+        const nextName = (options.targetName || '').trim() || target.target_name;
+        const nextBucket = (options.folderId || '').trim() || target.bucket || 'root';
+        await db.run('UPDATE targets SET target_name = ?, bucket = ? WHERE target_id = ?', [nextName, nextBucket, target.target_id]);
+        target = await db.get('SELECT * FROM targets WHERE target_id = ?', [target.target_id]);
+    }
+
+    if (userId && target) {
+        const existingPerm = await db.get(
+            'SELECT id FROM permissions WHERE subject_id = ? AND target_id = ?',
+            [userId, target.target_id]
+        );
+        if (!existingPerm) {
+            await db.run(
+                `INSERT INTO permissions (id, subject_id, subject_type, target_id, can_read, can_write, can_delete)
+                 VALUES (?, ?, 'user', ?, 1, 1, 0)`,
+                [`${userId}_${target.target_id}`, userId, target.target_id]
+            );
+        }
+    }
+    return target;
+}
+
 async function handleOAuthLogin(profile, res) {
     try {
         const email = profile.emails && profile.emails[0] ? profile.emails[0].value : (profile.userPrincipalName || null);
@@ -213,6 +250,7 @@ async function handleOAuthLogin(profile, res) {
                     scope: gmailScanner.GOOGLE_AUTH_SCOPES.join(' '),
                     connectionMode: 'oauth'
                 });
+                await ensureGoogleDriveTargetForUser(user.user_id);
             } catch (gmailConnErr) {
                 console.warn('[Auth] Gmail connection sync warning:', gmailConnErr.message);
             }
@@ -261,6 +299,7 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
                 fallbackEmail: gmailState.email,
                 redirectUri
             });
+            await ensureGoogleDriveTargetForUser(gmailState.user_id).catch(() => {});
             return res.redirect(`/?${okParam}`);
         } catch (err) {
             console.error('[Google OAuth Callback Error]', err.message);
@@ -622,11 +661,30 @@ app.get('/api/targets', authenticate, async (req, res) => {
 app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, res) => {
     try {
         const { targetId } = req.params;
+        const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
+        const target = await getTarget(targetId);
+        const pType = (target.provider_type || '').trim().toLowerCase();
+        const isGDrive = pType === 'gdrive' || pType === 'googledrive';
+
         const files = await listFiles(targetId, {
             userId: req.user.user_id,
-            redirectUri: gmailScanner.resolveOAuthRedirectUri(req)
+            redirectUri,
+            folderId: req.query.folderId,
+            q: req.query.q,
+            mimeFilter: req.query.mimeFilter
         });
-        res.json({ success: true, files });
+
+        const payload = { success: true, files, providerType: pType };
+        if (isGDrive) {
+            const clientInfo = await gdrive.getDriveClient(target, { userId: req.user.user_id, redirectUri });
+            payload.folderId = (req.query.folderId || target.bucket || 'root').trim() || 'root';
+            payload.driveStatus = {
+                connected: clientInfo.authMode !== 'demo',
+                authMode: clientInfo.authMode,
+                userEmail: clientInfo.connection?.gmailEmail || null
+            };
+        }
+        res.json(payload);
     } catch (err) {
         console.error(`❌ [FileScan-API] Error for ${req.params.targetId}:`, err.message);
         res.status(500).json({ 
@@ -640,9 +698,9 @@ app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, r
 app.get('/api/download/:targetId', authenticate, checkAccess('read'), async (req, res) => {
     try {
         const { targetId } = req.params;
-        const { fileName } = req.query;
-        if (!fileName) {
-            return res.status(400).json({ error: 'fileName query parameter is required' });
+        const { fileName, fileId, folderId } = req.query;
+        if (!fileName && !fileId) {
+            return res.status(400).json({ error: 'fileName or fileId query parameter is required' });
         }
 
         const { downloadFile } = require('./drivers/storage');
@@ -651,17 +709,21 @@ app.get('/api/download/:targetId', authenticate, checkAccess('read'), async (req
         const os = require('os');
         const crypto = require('crypto');
 
+        const baseDisplayName = path.basename(fileName || fileId || 'download');
         // Create a temporary file path
-        const tempFilePath = path.join(os.tmpdir(), `dl-${crypto.randomUUID()}-${path.basename(fileName)}`);
+        const tempFilePath = path.join(os.tmpdir(), `dl-${crypto.randomUUID()}-${baseDisplayName}`);
 
         // Download to local temp file
-        await downloadFile(targetId, fileName, tempFilePath, {
+        const dlMeta = await downloadFile(targetId, fileName || '', tempFilePath, {
             userId: req.user.user_id,
-            redirectUri: gmailScanner.resolveOAuthRedirectUri(req)
+            redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+            fileId: fileId || undefined,
+            folderId: folderId || undefined
         });
 
+        const downloadName = path.basename((dlMeta && dlMeta.filename) || baseDisplayName);
         // Send the file and clean up afterwards
-        res.download(tempFilePath, path.basename(fileName), (err) => {
+        res.download(tempFilePath, downloadName, (err) => {
             if (err) {
                 console.error(`❌ [Download] Error sending file:`, err);
             }
@@ -774,20 +836,22 @@ function buildDuckDbSourceExpr(fileName, format) {
 // ── SCHEMA INSPECTION (DATA SCANNING) ──────────────────────────
 app.get('/api/schema/:targetId', authenticate, checkAccess('read'), async (req, res) => {
     const { targetId } = req.params;
-    const { fileName } = req.query;
+    const { fileName, mimeType } = req.query;
     const userId = req.user.user_id;
 
     if (!fileName) return res.status(400).json({ error: 'fileName param required' });
 
     try {
-        const { getTarget } = require('./drivers/storage');
         const target = await getTarget(targetId);
         const prefix = getAzurePrefix(target);
         const fullPath = fileName.includes('://') ? fileName : `${prefix}${fileName}`;
 
         // Intercept unstructured or binary files to prevent DuckDB binder errors
         const unstructuredExts = ['.dwg', '.dwf', '.dxf', '.pdf', '.png', '.jpg', '.jpeg', '.txt', '.md', '.xlsx', '.xls', '.docx', '.doc', '.pptx', '.zip', '.gz', '.tar'];
-        const isUnstructured = unstructuredExts.some(ext => fileName.toLowerCase().endsWith(ext) || fullPath.toLowerCase().endsWith(ext));
+        const mimeLower = String(mimeType || '').toLowerCase();
+        const isGoogleDocOrSlide = mimeLower === 'application/vnd.google-apps.document' || mimeLower === 'application/vnd.google-apps.presentation' || mimeLower === 'application/vnd.google-apps.folder';
+        const isGoogleSheet = mimeLower === 'application/vnd.google-apps.spreadsheet';
+        const isUnstructured = isGoogleDocOrSlide || unstructuredExts.some(ext => fileName.toLowerCase().endsWith(ext) || fullPath.toLowerCase().endsWith(ext));
         
         if (isUnstructured) {
             console.log(`✨ [Auto-Bypass] Intercepted unstructured file schema scan for ${fileName}`);
@@ -824,7 +888,13 @@ app.get('/api/schema/:targetId', authenticate, checkAccess('read'), async (req, 
             });
         }
 
-        const queryTarget = buildDuckDbSourceExpr(fileName);
+        let effectiveFileName = fileName;
+        let effectiveFormat = undefined;
+        if (isGoogleSheet) {
+            effectiveFileName = fileName.toLowerCase().endsWith('.csv') ? fileName : `${fileName}.csv`;
+            effectiveFormat = 'csv';
+        }
+        const queryTarget = buildDuckDbSourceExpr(effectiveFileName, effectiveFormat);
 
         // 1. Get Column Details & Row Count (Sequentially for stability)
         const descRows = await runQuery(userId, `DESCRIBE SELECT * FROM ${queryTarget}`, targetId);
@@ -873,7 +943,11 @@ app.get('/api/schema/:targetId', authenticate, checkAccess('read'), async (req, 
 app.post('/api/admin/test-connection', authenticate, isAdmin, async (req, res) => {
     try {
         const { testConnection } = require('./drivers/storage');
-        const results = await testConnection(req.body);
+        const results = await testConnection(req.body, {
+            userId: req.user.user_id,
+            redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+            requireLive: Boolean(req.body?.requireLive)
+        });
         res.json({ success: true, ...results });
     } catch (err) {
         res.status(400).json({ error: err.message });
@@ -954,7 +1028,8 @@ app.post('/api/upload/:targetId', authenticate, checkAccess('write'), handleMult
                 let result;
                 const driveOpts = {
                     userId: req.user.user_id,
-                    redirectUri: gmailScanner.resolveOAuthRedirectUri(req)
+                    redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+                    folderId: req.body?.folderId || undefined
                 };
                 if ((file.size || 0) > 10 * 1024 * 1024) {
                     result = await uploadStream(targetId, targetKey, fs.createReadStream(file.path), file.mimetype, file.size, driveOpts);
@@ -1021,11 +1096,16 @@ app.post('/api/upload-chunk/:targetId', authenticate, checkAccess('write'), hand
         }
 
         const stat = fs.statSync(stagingPath);
+        const driveOpts = {
+            userId: req.user.user_id,
+            redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+            folderId: req.body?.folderId || undefined
+        };
         let result;
         if (stat.size > 10 * 1024 * 1024) {
-            result = await uploadStream(targetId, targetKey, fs.createReadStream(stagingPath), mimeType, stat.size);
+            result = await uploadStream(targetId, targetKey, fs.createReadStream(stagingPath), mimeType, stat.size, driveOpts);
         } else {
-            result = await uploadFile(targetId, targetKey, fs.readFileSync(stagingPath), mimeType);
+            result = await uploadFile(targetId, targetKey, fs.readFileSync(stagingPath), mimeType, driveOpts);
         }
         await _registerUploadedObjectInCatalog(targetId, result.key || targetKey, totalSize || stat.size, new Date().toISOString());
 
@@ -1607,6 +1687,19 @@ app.get('/api/gdrive/status', authenticate, async (req, res) => {
         const redirectUri = gmailScanner.resolveOAuthRedirectUri(req);
         const status = await gdrive.getDriveStatusForUser(req.user.user_id, redirectUri);
         res.json({ success: true, ...status });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/gdrive/ensure-target', authenticate, async (req, res) => {
+    try {
+        const target = await ensureGoogleDriveTargetForUser(req.user.user_id, {
+            targetName: req.body?.target_name,
+            folderId: req.body?.folderId,
+            allowUpdate: req.user.role === 'admin'
+        });
+        res.json({ success: true, target });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -2596,8 +2689,8 @@ app.get('/api/admin/catalog', authenticate, async (req, res) => {
 });
 
 async function scanTargetIntoCatalog(userId, targetId) {
-    const rawFiles = await listFiles(targetId);
-    const files = rawFiles.filter(f => f && f.name && !f.name.endsWith('/'));
+    const rawFiles = await listFiles(targetId, { userId, excludeFolders: true });
+    const files = rawFiles.filter(f => f && f.name && !f.name.endsWith('/') && !f.isFolder);
 
     // Preserve any previously extracted schemas so large files stay cached across rescans
     const prevRows = await db.all('SELECT file_path, schema_json FROM metadata_catalog WHERE target_id = ?', [targetId]).catch(() => []);
