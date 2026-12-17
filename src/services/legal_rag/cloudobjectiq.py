@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Initialize Milvus Lite
-milvus_client = MilvusClient("./milvus_demo.db")
+milvus_client = MilvusClient(os.getenv("MILVUS_URI", "./data/milvus_demo.db"))
 
 # Initialize OpenAI
 api_key = os.getenv("OPENAI_API_KEY")
@@ -17,22 +17,29 @@ openai_client = AsyncOpenAI(api_key=api_key) if api_key else None
 from minio import Minio
 import io
 
-# Initialize MinIO Client
-try:
-    minio_client = Minio(
-        "127.0.0.1:9000",
-        access_key="minioadmin",
-        secret_key="minioadmin",
-        secure=False
-    )
-except Exception as e:
-    print(f"Failed to initialize MinIO: {e}")
+# Initialize MinIO Client only when credentials are explicitly configured
+MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "").strip()
+MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "").strip()
+MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "").strip()
+minio_client = None
+if MINIO_ENDPOINT and MINIO_ACCESS_KEY and MINIO_SECRET_KEY:
+    try:
+        minio_client = Minio(
+            MINIO_ENDPOINT.replace("http://", "").replace("https://", ""),
+            access_key=MINIO_ACCESS_KEY,
+            secret_key=MINIO_SECRET_KEY,
+            secure=MINIO_ENDPOINT.startswith("https://")
+        )
+    except Exception as e:
+        print(f"Failed to initialize MinIO: {e}")
 
 async def store_in_minio(doc_id: str, filename: str, content: bytes) -> str:
     """
     Real MinIO Integration.
     Stores the raw document in the MinIO bucket.
     """
+    if minio_client is None:
+        raise RuntimeError("MinIO is not configured (set MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY)")
     bucket_name = "datalake"
     
     def upload():

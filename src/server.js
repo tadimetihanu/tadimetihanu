@@ -106,7 +106,16 @@ app.get('/api/ping', (req, res) => res.json({
 }));
 app.use(express.json());
 
-app.use(session({ secret: process.env.SESSION_SECRET || 'oauth-secret-fallback', resave: false, saveUninitialized: true }));
+const sessionSecret = (() => {
+    if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
+        return process.env.SESSION_SECRET;
+    }
+    if (process.env.NODE_ENV === 'production') {
+        throw new Error('SESSION_SECRET environment variable must be set in production');
+    }
+    return crypto.randomBytes(32).toString('hex');
+})();
+app.use(session({ secret: sessionSecret, resave: false, saveUninitialized: true }));
 app.use(passport.initialize());
 app.use(passport.session());
 passport.serializeUser((user, done) => done(null, user));
@@ -2719,8 +2728,13 @@ app.post('/api/admin/spark/submit', authenticate, async (req, res) => {
                 
                 conf['spark.hadoop.fs.s3a.endpoint'] = endpoint;
                 conf['spark.hadoop.fs.s3a.endpoint.region'] = 'us-east-1';
-                conf['spark.hadoop.fs.s3a.access.key'] = target.access_key || process.env.MINIO_ACCESS_KEY || 'minioadmin';
-                conf['spark.hadoop.fs.s3a.secret.key'] = target.secret_key || process.env.MINIO_SECRET_KEY || 'minioadmin';
+                const minioAk = target.access_key || process.env.MINIO_ACCESS_KEY;
+                const minioSk = target.secret_key || process.env.MINIO_SECRET_KEY;
+                if (!minioAk || !minioSk) {
+                    throw new Error('MinIO target requires configured access_key/secret_key or MINIO_ACCESS_KEY/MINIO_SECRET_KEY');
+                }
+                conf['spark.hadoop.fs.s3a.access.key'] = minioAk;
+                conf['spark.hadoop.fs.s3a.secret.key'] = minioSk;
                 conf['spark.hadoop.fs.s3a.path.style.access'] = 'true';
                 conf['spark.hadoop.fs.s3a.impl'] = 'org.apache.hadoop.fs.s3a.S3AFileSystem';
                 conf['spark.hadoop.fs.s3a.connection.ssl.enabled'] = 'false';

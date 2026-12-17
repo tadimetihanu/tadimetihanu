@@ -116,16 +116,18 @@ def main():
         except Exception as ce:
             print(f"⚠️ Failed to parse SPARK_HADOOP_CONF_JSON: {ce}")
 
-    # Fallback MinIO default if no endpoint was set
+    # Configure fallback MinIO only if explicit credentials are provided
     if not hadoop_conf.get("fs.s3a.endpoint"):
+        minio_access_key = os.environ.get('MINIO_ACCESS_KEY', '').strip()
+        minio_secret_key = os.environ.get('MINIO_SECRET_KEY', '').strip()
+        if not minio_access_key or not minio_secret_key:
+            raise RuntimeError("MINIO_ACCESS_KEY and MINIO_SECRET_KEY must be set when no target storage endpoint is provided")
         import socket
         try:
             minio_ip = socket.gethostbyname('cloudobject_iq_minio')
             minio_endpoint = os.environ.get('MINIO_ENDPOINT', f'http://{minio_ip}:9000')
-        except:
+        except Exception:
             minio_endpoint = os.environ.get('MINIO_ENDPOINT', 'http://127.0.0.1:9000')
-        minio_access_key = os.environ.get('MINIO_ACCESS_KEY', 'minioadmin')
-        minio_secret_key = os.environ.get('MINIO_SECRET_KEY', 'minioadmin')
         
         hadoop_conf.set("fs.s3a.endpoint", minio_endpoint)
         hadoop_conf.set("fs.s3a.endpoint.region", "us-east-1")

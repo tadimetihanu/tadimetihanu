@@ -44,6 +44,7 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+milvus_demo.db/
 postgres_data/
 spark-warehouse/
 spark_data/

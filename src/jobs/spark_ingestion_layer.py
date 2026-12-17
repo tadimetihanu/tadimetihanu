@@ -8,13 +8,18 @@ from dotenv import load_dotenv
 # Load env variables for credentials
 load_dotenv()
 
-# Ensure required env variables are present (or fall back to defaults)
-MINIO_ACCESS_KEY = os.getenv('MINIO_ACCESS_KEY', 'minioadmin')
-MINIO_SECRET_KEY = os.getenv('MINIO_SECRET_KEY', 'minioadmin')
+def _require_env(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if not val:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return val
+
+MINIO_ACCESS_KEY = _require_env('MINIO_ACCESS_KEY')
+MINIO_SECRET_KEY = _require_env('MINIO_SECRET_KEY')
 MINIO_ENDPOINT = os.getenv('MINIO_ENDPOINT', 'http://localhost:9000')
 
-POSTGRES_USER = os.getenv('POSTGRES_USER', 'postgres')
-POSTGRES_PASSWORD = os.getenv('POSTGRES_PASSWORD', 'postgres')
+POSTGRES_USER = _require_env('POSTGRES_USER')
+POSTGRES_PASSWORD = _require_env('POSTGRES_PASSWORD')
 POSTGRES_URL = os.getenv('POSTGRES_URL', 'jdbc:postgresql://localhost:5432/cloudobjectiq_db')
 
 MILVUS_URI = os.getenv('MILVUS_URI', './data/milvus.db')

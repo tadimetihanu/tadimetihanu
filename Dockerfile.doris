@@ -1,7 +1,7 @@
 # Apache Doris Frontend (FE) - Tuned for Render Cloud Containers
 FROM eclipse-temurin:17-jdk AS health-builder
 WORKDIR /build
-COPY RenderHealth.java /build/RenderHealth.java
+COPY infra/doris/RenderHealth.java /build/RenderHealth.java
 RUN javac --release 8 /build/RenderHealth.java
 
 FROM apache/doris:fe-2.1.7
