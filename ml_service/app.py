@@ -46,13 +46,45 @@ from ml_service.model_registry.evaluation import (
     evaluate_classification, evaluate_ner, evaluate_reranking, evaluate_anomaly_detection
 )
 
+def _read_dotenv_var(name: str) -> str:
+    env_path = os.path.join(os.getcwd(), ".env")
+    if not os.path.isfile(env_path):
+        return ""
+    try:
+        with open(env_path, "r", encoding="utf-8", errors="ignore") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() == name:
+                    return v.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+
 def _resolve_ml_api_key() -> str:
-    configured = os.environ.get("ML_SERVICE_API_KEY", "").strip()
+    configured = (os.environ.get("ML_SERVICE_API_KEY") or _read_dotenv_var("ML_SERVICE_API_KEY")).strip()
     if configured:
         return configured
     if os.environ.get("NODE_ENV") == "production" or os.environ.get("ENV") == "production":
         raise RuntimeError("ML_SERVICE_API_KEY environment variable must be set in production")
-    return secrets.token_hex(24)
+
+    key_path = os.path.join(os.getcwd(), "data", ".ml_service_key")
+    try:
+        if os.path.isfile(key_path):
+            with open(key_path, "r", encoding="utf-8") as f:
+                existing = f.read().strip()
+                if existing:
+                    return existing
+        os.makedirs(os.path.dirname(key_path), exist_ok=True)
+        generated = secrets.token_hex(24)
+        with open(key_path, "w", encoding="utf-8") as f:
+            f.write(generated)
+        return generated
+    except Exception:
+        return secrets.token_hex(24)
 
 ML_SERVICE_API_KEY = _resolve_ml_api_key()
 

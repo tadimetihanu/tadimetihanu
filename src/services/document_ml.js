@@ -2,8 +2,10 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
+const { resolveMlServiceApiKey } = require('../utils/ml_key');
+
 const ML_SERVICE_URL = process.env.ML_SERVICE_URL || 'http://127.0.0.1:8000';
-const ML_SERVICE_API_KEY = process.env.ML_SERVICE_API_KEY || '';
+const ML_SERVICE_API_KEY = resolveMlServiceApiKey();
 
 function getPythonPath() {
     if (process.env.PYTHON_PATH && (fs.existsSync(process.env.PYTHON_PATH) || process.env.PYTHON_PATH === 'python3' || process.env.PYTHON_PATH === 'python')) {
