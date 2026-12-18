@@ -442,6 +442,67 @@ function _chooseOptimalBucketCount(approxDistinctTotal) {
     return 4;
 }
 
+const SIMPLE_QUALIFIED_REF_RE = /^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+$/;
+
+/**
+ * Rewrites simple qualified ORDER BY references (e.g. `o.city`) that exactly match
+ * a projected SELECT item to their 1-based output ordinal so `_final_aggs` can sort
+ * without out-of-scope source table aliases. Preserves sort direction and NULLS
+ * FIRST/LAST, and leaves unprojected, quoted, or compound expressions untouched.
+ */
+function rewriteFinalOrderBy(orderBySql, parsedItems) {
+    if (!orderBySql || !Array.isArray(parsedItems) || parsedItems.length === 0) {
+        return orderBySql;
+    }
+
+    const ordinalByQualifiedRef = new Map();
+    for (let idx = 0; idx < parsedItems.length; idx++) {
+        const item = parsedItems[idx];
+        const expr = String(item?.expr || '').trim();
+        if (SIMPLE_QUALIFIED_REF_RE.test(expr)) {
+            const key = expr.toLowerCase();
+            if (!ordinalByQualifiedRef.has(key)) {
+                ordinalByQualifiedRef.set(key, (item.selectIdx ?? idx) + 1);
+            }
+        }
+    }
+
+    if (ordinalByQualifiedRef.size === 0) {
+        return orderBySql;
+    }
+
+    const parts = splitTopLevelCommas(orderBySql);
+    const rewritten = parts.map((part) => {
+        const trimmed = part.trim();
+        if (!trimmed) return trimmed;
+
+        let rest = trimmed;
+        let suffix = '';
+
+        const nullsMatch = rest.match(/(\s+NULLS\s+(?:FIRST|LAST))\s*$/i);
+        if (nullsMatch) {
+            suffix = nullsMatch[1] + suffix;
+            rest = rest.slice(0, rest.length - nullsMatch[1].length);
+        }
+
+        const dirMatch = rest.match(/(\s+(?:ASC|DESC))\s*$/i);
+        if (dirMatch) {
+            suffix = dirMatch[1] + suffix;
+            rest = rest.slice(0, rest.length - dirMatch[1].length);
+        }
+
+        const ref = rest.trim();
+        if (!SIMPLE_QUALIFIED_REF_RE.test(ref)) {
+            return trimmed;
+        }
+
+        const ordinal = ordinalByQualifiedRef.get(ref.toLowerCase());
+        return ordinal ? `${ordinal}${suffix}` : trimmed;
+    });
+
+    return rewritten.join(', ');
+}
+
 /**
  * Executes an analyzed COUNT(DISTINCT) query out-of-core using:
  * 1. HyperLogLog cardinality estimation in Pass 1 to pick minimal disjoint bucket count (1, 2, or 4)
@@ -613,10 +674,13 @@ async function executeBucketedDistinctQuery(runCmd, allCmd, analysis, workDir, s
         joinDistinctSql;
 
     if (analysis.havingSql || analysis.orderBySql || analysis.limitSql || analysis.offsetSql) {
+        const finalOrderBySql = analysis.orderBySql
+            ? rewriteFinalOrderBy(analysis.orderBySql, analysis.parsedItems)
+            : null;
         assembledSql =
             `SELECT * FROM (\n${assembledSql}\n) _final_aggs` +
             (analysis.havingSql ? `\nWHERE ${analysis.havingSql}` : '') +
-            (analysis.orderBySql ? `\nORDER BY ${analysis.orderBySql}` : '') +
+            (finalOrderBySql ? `\nORDER BY ${finalOrderBySql}` : '') +
             (analysis.limitSql ? `\nLIMIT ${analysis.limitSql}` : '') +
             (analysis.offsetSql ? `\nOFFSET ${analysis.offsetSql}` : '');
     }
@@ -765,6 +829,7 @@ async function executeOutOfCore(runCmd, allCmd, rawSql, spillRootDir) {
 module.exports = {
     parseWithCtes,
     analyzeDistinctSelect,
+    rewriteFinalOrderBy,
     shouldProactivelyStageOutOfCore,
     executeOutOfCore
 };
