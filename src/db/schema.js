@@ -324,6 +324,20 @@ CREATE TABLE IF NOT EXISTS gmail_connections (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS microsoft_connections (
+    user_id TEXT PRIMARY KEY,
+    ms_email TEXT,
+    access_token TEXT,
+    refresh_token TEXT,
+    scope TEXT,
+    token_expiry INTEGER,
+    client_id TEXT,
+    client_secret TEXT,
+    tenant_id TEXT,
+    connection_mode TEXT DEFAULT 'oauth',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS gmail_scanned_invoices (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -686,6 +700,20 @@ CREATE TABLE IF NOT EXISTS gmail_connections (
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS microsoft_connections (
+    user_id VARCHAR(64) PRIMARY KEY,
+    ms_email TEXT,
+    access_token TEXT,
+    refresh_token TEXT,
+    scope TEXT,
+    token_expiry BIGINT,
+    client_id TEXT,
+    client_secret TEXT,
+    tenant_id TEXT,
+    connection_mode VARCHAR(32) DEFAULT 'oauth',
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS gmail_scanned_invoices (
     id VARCHAR(128) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
@@ -829,6 +857,18 @@ const DEFAULT_TARGETS = [
         access_key: '',
         secret_key: '',
         region: 'global',
+        is_active: 1
+    },
+    {
+        target_id: '7f4e9b2a-8c3d-4a1e-9f5b-6d2c1e8a3b90',
+        target_name: 'SharePoint',
+        provider_type: 'sharepoint',
+        endpoint: '',
+        bucket: 'Shared Documents',
+        credentials: '',
+        access_key: '',
+        secret_key: '',
+        region: 'common',
         is_active: 1
     }
 ];

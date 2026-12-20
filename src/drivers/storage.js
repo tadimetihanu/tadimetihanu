@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const gdrive = require('./gdrive');
+const sharepoint = require('./sharepoint');
 const db = require('../db');
 const { decryptSecret } = require('../utils/crypto');
 const { resolveAzureConnection } = require('../utils/azure_conn');
@@ -129,6 +130,8 @@ async function testConnection(config, options = {}) {
     try {
         if (config.type === 'gdrive' || config.type === 'googledrive') {
             return await gdrive.testConnection(config, options);
+        } else if (config.type === 'sharepoint') {
+            return await sharepoint.testConnection(config, options);
         } else if (config.type === 's3' || config.type === 'r2' || config.type === 'cloudflare') {
             const S3 = require('@aws-sdk/client-s3');
             const [ak = '', sk = ''] = (config.credentials || '').split(':');
@@ -239,6 +242,8 @@ async function listFiles(targetId, options = {}) {
             });
         } else if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
             results = await gdrive.listFiles(target, options);
+        } else if (target.provider_type === 'sharepoint') {
+            results = await sharepoint.listFiles(target, options);
         } else {
             throw new Error(`Provider ${target.provider_type} not implemented`);
         }
@@ -384,6 +389,10 @@ async function uploadFile(targetId, filename, buffer, mimetype, options = {}) {
         return await gdrive.uploadFile(target, cleanKey, buffer, mimetype, options);
     }
 
+    if (target.provider_type === 'sharepoint') {
+        return await sharepoint.uploadFile(target, cleanKey, buffer, mimetype, options);
+    }
+
     throw new Error(`Upload not implemented for ${target.provider_type}`);
 }
 
@@ -439,6 +448,10 @@ async function uploadStream(targetId, filename, stream, mimetype, sizeHint, opti
         return await gdrive.uploadStream(target, cleanKey, stream, mimetype, options);
     }
 
+    if (target.provider_type === 'sharepoint') {
+        return await sharepoint.uploadStream(target, cleanKey, stream, mimetype, options);
+    }
+
     throw new Error(`Upload stream not implemented for ${target.provider_type}`);
 }
 
@@ -455,10 +468,12 @@ async function downloadFile(targetId, filename, destPath, options = {}) {
         `r2://${bucketName}/`,
         `az://${bucketName}/`,
         `gdrive://${bucketName}/`,
+        `sharepoint://${bucketName}/`,
         `s3://${target.bucket}/`,
         `r2://${target.bucket}/`,
         `az://${target.bucket}/`,
         `gdrive://${target.bucket}/`,
+        `sharepoint://${target.bucket}/`,
         `${bucketName}/`,
         `${target.bucket}/`
     ];
@@ -510,6 +525,10 @@ async function downloadFile(targetId, filename, destPath, options = {}) {
 
     if (target.provider_type === 'gdrive' || target.provider_type === 'googledrive') {
         return await gdrive.downloadFile(target, cleanFilename, destPath, options);
+    }
+
+    if (target.provider_type === 'sharepoint') {
+        return await sharepoint.downloadFile(target, cleanFilename, destPath, options);
     }
 
     throw new Error(`Download not implemented for ${target.provider_type}`);

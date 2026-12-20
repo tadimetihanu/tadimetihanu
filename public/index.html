@@ -400,8 +400,8 @@
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
                         <span id="gdrive-target-status-pill" style="font-weight:700; color:#1e40af;">📁 Google Drive</span>
                         <div style="display:flex; gap:5px; align-items:center;">
-                            <button type="button" id="gdrive-target-connect-btn" class="btn btn-primary" onclick="window.connectGoogleDrive()" style="font-size:0.68rem; padding:3px 8px; background:#2563eb; border-color:#2563eb; color:white;">🔗 Connect</button>
-                            <button type="button" class="btn btn-secondary" onclick="window.openGoogleDriveModal()" style="font-size:0.68rem; padding:3px 8px;" title="Open full Drive Explorer & Document ML">🧠 Drive ML</button>
+                            <button type="button" id="gdrive-target-connect-btn" class="btn btn-primary" onclick="window.connectActiveCloudDriveTarget()" style="font-size:0.68rem; padding:3px 8px; background:#2563eb; border-color:#2563eb; color:white;">🔗 Connect</button>
+                            <button type="button" id="gdrive-target-ml-btn" class="btn btn-secondary" onclick="window.openGoogleDriveModal()" style="font-size:0.68rem; padding:3px 8px;" title="Open full Drive Explorer & Document ML">🧠 Drive ML</button>
                         </div>
                     </div>
                     <div style="display:flex; gap:5px; align-items:center; margin-bottom:6px;">
@@ -1355,6 +1355,7 @@
                 <button class="cfg-tab" id="tab-btn-azure" onclick="switchSettingsTab('azure')">Azure</button>
                 <button class="cfg-tab" id="tab-btn-adls" onclick="switchSettingsTab('adls')">ADLS</button>
                 <button class="cfg-tab" id="tab-btn-gdrive" onclick="switchSettingsTab('gdrive')">📁 Google Drive</button>
+                <button class="cfg-tab" id="tab-btn-sharepoint" onclick="switchSettingsTab('sharepoint')">🟦 SharePoint</button>
             </div>
 
             <!-- Scrollable body: wraps both tabs -->
@@ -1450,6 +1451,28 @@
                 <div><label class="cfg-lbl">Root Folder ID (leave as <code>root</code> for My Drive)</label>
                     <input id="cfg-gdrive-folder" class="cfg-input" value="root" placeholder="root"></div>
                 <div id="test-status-gdrive" class="conn-status"></div>
+            </div>
+
+            <!-- SharePoint Target Tab -->
+            <div id="settings-tab-sharepoint" style="padding:20px 24px; display:none; gap:12px; font-size:0.85rem; flex-direction:column;">
+                <div style="background:rgba(0,120,212,0.08); border:1px solid rgba(0,120,212,0.25); border-radius:10px; padding:12px; font-size:0.75rem; color:var(--text); line-height:1.5; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div>
+                        <div style="font-weight:700; color:#0369a1;">🟦 SharePoint Document Library Target</div>
+                        <div id="cfg-sharepoint-oauth-status" style="color:var(--text-muted); margin-top:2px;">Checking SharePoint connection status...</div>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="cfg-sharepoint-connect-btn" onclick="window.connectSharePoint()" style="font-size:0.74rem; padding:6px 12px; background:#0078d4; border-color:#0078d4; color:white;">🔗 Connect SharePoint</button>
+                </div>
+                <div><label class="cfg-lbl">Target Name</label>
+                    <input id="cfg-sharepoint-name" class="cfg-input" value="SharePoint" placeholder="SharePoint"></div>
+                <div><label class="cfg-lbl">SharePoint Site URL (Optional — leave blank for Root Site)</label>
+                    <input id="cfg-sharepoint-site" class="cfg-input" placeholder="https://contoso.sharepoint.com/sites/DataLake"></div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                    <div><label class="cfg-lbl">Document Library</label>
+                        <input id="cfg-sharepoint-library" class="cfg-input" value="Shared Documents" placeholder="Shared Documents"></div>
+                    <div><label class="cfg-lbl">Tenant ID (or common)</label>
+                        <input id="cfg-sharepoint-tenant" class="cfg-input" value="common" placeholder="common"></div>
+                </div>
+                <div id="test-status-sharepoint" class="conn-status"></div>
             </div>
 
             </div><!-- end scrollable body -->

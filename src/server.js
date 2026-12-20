@@ -44,6 +44,7 @@ const { authenticate, isAdmin, loginLimiter, SECRET_KEY } = require('./middlewar
 const { checkAccess } = require('./middleware/checkAccess');
 const gmailScanner = require('./services/gmail_invoice_scanner');
 const gdrive = require('./drivers/gdrive');
+const sharepoint = require('./drivers/sharepoint');
 
 // Initialize Control Plane Database (PostgreSQL / SQLite)
 db.initDatabase().then(async () => {
@@ -137,6 +138,7 @@ passport.use(new GoogleStrategy({ clientID: process.env.GOOGLE_CLIENT_ID || 'dum
 
 passport.use(new MicrosoftStrategy({ clientID: process.env.MICROSOFT_CLIENT_ID || 'dummy_id', clientSecret: process.env.MICROSOFT_CLIENT_SECRET || 'dummy_secret', callbackURL: (process.env.APP_URL || 'http://localhost:4000') + "/api/auth/microsoft/callback", scope: ['user.read', 'offline_access'] }, (accessToken, refreshToken, profile, done) => {
     profile.oauth_provider = 'microsoft';
+    profile.accessToken = accessToken;
     profile.refreshToken = refreshToken;
     return done(null, profile);
 }));
@@ -223,6 +225,50 @@ async function ensureGoogleDriveTargetForUser(userId, options = {}) {
     return target;
 }
 
+async function ensureSharePointTargetForUser(userId, options = {}) {
+    let target = await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'sharepoint' LIMIT 1");
+    const desiredName = (options.targetName || '').trim() || 'SharePoint';
+    const desiredBucket = (options.folderId || options.bucket || '').trim() || 'Shared Documents';
+    const desiredEndpoint = (options.endpoint || '').trim();
+    const desiredTenant = (options.tenantId || options.region || '').trim() || 'common';
+
+    if (!target) {
+        const preferredId = '7f4e9b2a-8c3d-4a1e-9f5b-6d2c1e8a3b90';
+        const idCollision = await db.get('SELECT target_id FROM targets WHERE target_id = ?', [preferredId]);
+        const targetId = idCollision ? crypto.randomUUID() : preferredId;
+        await db.run(`
+            INSERT INTO targets (target_id, target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, is_active)
+            VALUES (?, ?, 'sharepoint', ?, ?, '', '', '', ?, 1)
+        `, [targetId, desiredName, desiredEndpoint, desiredBucket, desiredTenant]);
+        target = await db.get('SELECT * FROM targets WHERE target_id = ?', [targetId]);
+    } else if (options.allowUpdate && (options.targetName || options.folderId || options.bucket || options.endpoint !== undefined || options.tenantId || options.region)) {
+        const nextName = (options.targetName || '').trim() || target.target_name;
+        const nextBucket = (options.folderId || options.bucket || '').trim() || target.bucket || 'Shared Documents';
+        const nextEndpoint = options.endpoint !== undefined ? String(options.endpoint).trim() : (target.endpoint || '');
+        const nextRegion = (options.tenantId || options.region || '').trim() || target.region || 'common';
+        await db.run(
+            'UPDATE targets SET target_name = ?, endpoint = ?, bucket = ?, region = ? WHERE target_id = ?',
+            [nextName, nextEndpoint, nextBucket, nextRegion, target.target_id]
+        );
+        target = await db.get('SELECT * FROM targets WHERE target_id = ?', [target.target_id]);
+    }
+
+    if (userId && target) {
+        const existingPerm = await db.get(
+            'SELECT id FROM permissions WHERE subject_id = ? AND target_id = ?',
+            [userId, target.target_id]
+        );
+        if (!existingPerm) {
+            await db.run(
+                `INSERT INTO permissions (id, subject_id, subject_type, target_id, can_read, can_write, can_delete)
+                 VALUES (?, ?, 'user', ?, 1, 1, 0)`,
+                [`${userId}_${target.target_id}`, userId, target.target_id]
+            );
+        }
+    }
+    return target;
+}
+
 async function handleOAuthLogin(profile, res) {
     try {
         const email = profile.emails && profile.emails[0] ? profile.emails[0].value : (profile.userPrincipalName || null);
@@ -253,6 +299,20 @@ async function handleOAuthLogin(profile, res) {
                 await ensureGoogleDriveTargetForUser(user.user_id);
             } catch (gmailConnErr) {
                 console.warn('[Auth] Gmail connection sync warning:', gmailConnErr.message);
+            }
+        }
+        if (profile.oauth_provider === 'microsoft' && (profile.accessToken || profile.refreshToken)) {
+            try {
+                await sharepoint.upsertMicrosoftConnection({
+                    userId: user.user_id,
+                    msEmail: email,
+                    accessToken: profile.accessToken || null,
+                    refreshToken: profile.refreshToken || null,
+                    connectionMode: 'oauth'
+                });
+                await ensureSharePointTargetForUser(user.user_id);
+            } catch (msConnErr) {
+                console.warn('[Auth] SharePoint connection sync warning:', msConnErr.message);
             }
         }
         const token = jwt.sign({ user_id: user.user_id, email: user.email, role: user.role }, SECRET_KEY, { expiresIn: '2h' });
@@ -326,7 +386,32 @@ app.get('/api/auth/microsoft', (req, res, next) => {
     }
     passport.authenticate('microsoft', { prompt: 'select_account' })(req, res, next);
 });
-app.get('/api/auth/microsoft/callback', passport.authenticate('microsoft', { failureRedirect: '/?error=auth_failed' }), (req, res) => handleOAuthLogin(req.user, res));
+app.get('/api/auth/microsoft/callback', async (req, res, next) => {
+    const spState = sharepoint.parseSharePointOAuthState(req.query.state);
+    if (spState) {
+        if (req.query.error) {
+            return res.redirect(`/?sharepoint_error=${encodeURIComponent(req.query.error_description || req.query.error)}`);
+        }
+        if (!req.query.code) {
+            return res.redirect('/?sharepoint_error=missing_authorization_code');
+        }
+        try {
+            const redirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
+            await sharepoint.exchangeSharePointAuthCode({
+                code: req.query.code,
+                userId: spState.user_id,
+                fallbackEmail: spState.email,
+                redirectUri
+            });
+            await ensureSharePointTargetForUser(spState.user_id).catch(() => {});
+            return res.redirect('/?sharepoint_connected=1');
+        } catch (err) {
+            console.error('[Microsoft SharePoint Callback Error]', err.message);
+            return res.redirect(`/?sharepoint_error=${encodeURIComponent(err.message)}`);
+        }
+    }
+    return passport.authenticate('microsoft', { failureRedirect: '/?error=auth_failed' })(req, res, () => handleOAuthLogin(req.user, res));
+});
 
 // ── Health Check & Legal Pages ───────────────────────────────
 app.get('/health', (req, res) => res.status(200).send('Enterprise OK'));
@@ -610,6 +695,7 @@ function getAzurePrefix(target) {
     const type = (target.provider_type || '').trim().toLowerCase();
     const isAzure = (type === 'azure' || type === 'adls');
     const isGDrive = (type === 'gdrive' || type === 'googledrive');
+    const isSharePoint = (type === 'sharepoint');
     const isR2 = (type === 'r2' || type === 'cloudflare');
 
     let prefix;
@@ -617,6 +703,8 @@ function getAzurePrefix(target) {
         prefix = `az://${target.bucket}/`;
     } else if (isGDrive) {
         prefix = `gdrive://${target.bucket || 'root'}/`;
+    } else if (isSharePoint) {
+        prefix = `sharepoint://${target.bucket || 'Shared Documents'}/`;
     } else if (isR2) {
         prefix = `r2://${target.bucket}/`;
     } else {
@@ -665,10 +753,12 @@ app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, r
         const target = await getTarget(targetId);
         const pType = (target.provider_type || '').trim().toLowerCase();
         const isGDrive = pType === 'gdrive' || pType === 'googledrive';
+        const isSharePoint = pType === 'sharepoint';
+        const spRedirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
 
         const files = await listFiles(targetId, {
             userId: req.user.user_id,
-            redirectUri,
+            redirectUri: isSharePoint ? spRedirectUri : redirectUri,
             folderId: req.query.folderId,
             q: req.query.q,
             mimeFilter: req.query.mimeFilter
@@ -682,6 +772,14 @@ app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, r
                 connected: clientInfo.authMode !== 'demo',
                 authMode: clientInfo.authMode,
                 userEmail: clientInfo.connection?.gmailEmail || null
+            };
+        } else if (isSharePoint) {
+            const spClientInfo = await sharepoint.getSharePointClient(target, { userId: req.user.user_id, redirectUri: spRedirectUri });
+            payload.folderId = (req.query.folderId || 'root').trim() || 'root';
+            payload.driveStatus = {
+                connected: spClientInfo.authMode !== 'demo',
+                authMode: spClientInfo.authMode,
+                userEmail: spClientInfo.connection?.msEmail || (spClientInfo.authMode === 'app_only' ? 'App-Only Service Principal' : null)
             };
         }
         res.json(payload);
@@ -713,10 +811,12 @@ app.get('/api/download/:targetId', authenticate, checkAccess('read'), async (req
         // Create a temporary file path
         const tempFilePath = path.join(os.tmpdir(), `dl-${crypto.randomUUID()}-${baseDisplayName}`);
 
+        const targetObj = await getTarget(targetId).catch(() => ({}));
+        const isSp = (targetObj.provider_type || '').toLowerCase() === 'sharepoint';
         // Download to local temp file
         const dlMeta = await downloadFile(targetId, fileName || '', tempFilePath, {
             userId: req.user.user_id,
-            redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+            redirectUri: isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
             fileId: fileId || undefined,
             folderId: folderId || undefined
         });
@@ -943,9 +1043,10 @@ app.get('/api/schema/:targetId', authenticate, checkAccess('read'), async (req, 
 app.post('/api/admin/test-connection', authenticate, isAdmin, async (req, res) => {
     try {
         const { testConnection } = require('./drivers/storage');
+        const isSp = (req.body?.type || '').toLowerCase() === 'sharepoint';
         const results = await testConnection(req.body, {
             userId: req.user.user_id,
-            redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+            redirectUri: isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
             requireLive: Boolean(req.body?.requireLive)
         });
         res.json({ success: true, ...results });
@@ -1017,6 +1118,10 @@ app.post('/api/upload/:targetId', authenticate, checkAccess('write'), handleMult
         const results = [];
         const nowIso = new Date().toISOString();
 
+        const targetObj = await getTarget(targetId).catch(() => ({}));
+        const isSp = (targetObj.provider_type || '').toLowerCase() === 'sharepoint';
+        const oauthRedirect = isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req);
+
         const CONCURRENCY = 3;
         for (let idx = 0; idx < req.files.length; idx += CONCURRENCY) {
             const slice = req.files.slice(idx, idx + CONCURRENCY);
@@ -1028,7 +1133,7 @@ app.post('/api/upload/:targetId', authenticate, checkAccess('write'), handleMult
                 let result;
                 const driveOpts = {
                     userId: req.user.user_id,
-                    redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+                    redirectUri: oauthRedirect,
                     folderId: req.body?.folderId || undefined
                 };
                 if ((file.size || 0) > 10 * 1024 * 1024) {
@@ -1096,9 +1201,11 @@ app.post('/api/upload-chunk/:targetId', authenticate, checkAccess('write'), hand
         }
 
         const stat = fs.statSync(stagingPath);
+        const targetObj = await getTarget(targetId).catch(() => ({}));
+        const isSp = (targetObj.provider_type || '').toLowerCase() === 'sharepoint';
         const driveOpts = {
             userId: req.user.user_id,
-            redirectUri: gmailScanner.resolveOAuthRedirectUri(req),
+            redirectUri: isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
             folderId: req.body?.folderId || undefined
         };
         let result;
@@ -1879,6 +1986,178 @@ app.post('/api/gdrive/analyze-ml', authenticate, async (req, res) => {
 
         if (candidates.length === 0) {
             const firstReason = skipped[0]?.reason || 'No extractable text found in the selected Google Drive file(s).';
+            return res.status(400).json({ success: false, error: firstReason, skipped });
+        }
+
+        const mlResult = await gmailScanner.analyzeDocumentsWithMl(candidates, {
+            userId: req.user.user_id,
+            tenantId,
+            onlyInvoices: Boolean(onlyInvoices)
+        });
+
+        res.json({
+            success: true,
+            analyzedCount: mlResult.invoices.length,
+            skippedNonInvoices: mlResult.skippedNonInvoices,
+            skippedUnsupported: skipped,
+            documents: mlResult.invoices
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ── SHAREPOINT TARGET & DOCUMENT ML ROUTES ─────────────────
+app.get('/api/sharepoint/status', authenticate, async (req, res) => {
+    try {
+        const redirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
+        const target = req.query.targetId
+            ? await getTarget(req.query.targetId).catch(() => ({}))
+            : (await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'sharepoint' LIMIT 1")) || {};
+        const status = await sharepoint.getSharePointStatusForUser(req.user.user_id, target, redirectUri);
+        res.json({ success: true, ...status });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/sharepoint/oauth/url', authenticate, async (req, res) => {
+    try {
+        const redirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
+        const { clientId, clientSecret, tenantId: msTenantId } = req.body || {};
+        const url = await sharepoint.buildSharePointConnectUrl({
+            userId: req.user.user_id,
+            email: req.user.email,
+            tenantId: req.user.tenant_id || 'default',
+            redirectUri,
+            clientId,
+            clientSecret,
+            msTenantId
+        });
+        if (!url) {
+            return res.json({
+                success: false,
+                configured: false,
+                redirectUri,
+                error: 'MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET are not configured on the server.'
+            });
+        }
+        res.json({ success: true, configured: true, url, redirectUri });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/sharepoint/ensure-target', authenticate, async (req, res) => {
+    try {
+        const target = await ensureSharePointTargetForUser(req.user.user_id, {
+            targetName: req.body?.target_name,
+            endpoint: req.body?.endpoint,
+            bucket: req.body?.bucket || req.body?.folderId,
+            tenantId: req.body?.tenantId || req.body?.region,
+            allowUpdate: req.user.role === 'admin'
+        });
+        res.json({ success: true, target });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/sharepoint/files', authenticate, async (req, res) => {
+    try {
+        const redirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
+        const { q = '', folderId = 'root', mimeFilter = 'all', targetId, demo = 'false' } = req.query || {};
+        const target = targetId
+            ? await getTarget(targetId).catch(() => ({}))
+            : (await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'sharepoint' LIMIT 1")) || {};
+        const useDemo = String(demo).toLowerCase() === 'true';
+        const files = await sharepoint.listFiles(target, {
+            userId: req.user.user_id,
+            redirectUri,
+            q,
+            folderId,
+            mimeFilter,
+            requireLive: !useDemo
+        });
+        res.json({ success: true, mode: useDemo ? 'demo' : 'live', files });
+    } catch (err) {
+        const isAuthErr = /not connected|expired|revoked|permission|denied/i.test(err.message);
+        res.status(isAuthErr ? 400 : 500).json({
+            success: false,
+            needsAuth: isAuthErr,
+            error: err.message
+        });
+    }
+});
+
+app.post('/api/sharepoint/analyze-ml', authenticate, async (req, res) => {
+    try {
+        const redirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
+        const tenantId = req.user.tenant_id || 'default';
+        const { targetId, fileId, filename, mimeType, files, onlyInvoices = false } = req.body || {};
+        const target = targetId
+            ? await getTarget(targetId).catch(() => ({}))
+            : (await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'sharepoint' LIMIT 1")) || {};
+
+        const targetFiles = Array.isArray(files) && files.length > 0
+            ? files.slice(0, 5)
+            : (fileId ? [{ id: fileId, name: filename || fileId, mimeType }] : []);
+
+        if (targetFiles.length === 0) {
+            return res.status(400).json({ success: false, error: 'Select at least one SharePoint file to analyze.' });
+        }
+
+        const supportedDocExts = new Set(['.pdf', '.docx', '.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml', '.xml', '.html', '.htm']);
+        const candidates = [];
+        const skipped = [];
+
+        for (const f of targetFiles) {
+            if (f.isFolder || f.mimeType === 'application/vnd.microsoft.folder') continue;
+            const ext = path.extname(f.name || '').toLowerCase();
+            const mime = (f.mimeType || '').toLowerCase();
+            const isSupportedType = supportedDocExts.has(ext) || mime === 'application/pdf' || mime.startsWith('text/');
+            if (!isSupportedType) {
+                skipped.push({ id: f.id, name: f.name, reason: `Unsupported file type (${f.mimeType || ext || 'binary'})` });
+                continue;
+            }
+            if (f.size && Number(f.size) > 10 * 1024 * 1024) {
+                skipped.push({ id: f.id, name: f.name, reason: 'File exceeds 10 MB limit for Document ML' });
+                continue;
+            }
+            try {
+                const dl = await sharepoint.downloadFileBuffer(target, f.name || f.id, {
+                    userId: req.user.user_id,
+                    redirectUri,
+                    fileId: f.id,
+                    requireLive: false
+                });
+                const extracted = await gmailScanner.extractTextFromBuffer(
+                    dl.buffer,
+                    dl.filename || f.name || 'sharepoint_document.txt',
+                    dl.mimeType || f.mimeType || 'application/octet-stream',
+                    tenantId
+                );
+                if (extracted && extracted.text) {
+                    candidates.push({
+                        id: `sharepoint_${f.id || f.name}`,
+                        emailSubject: dl.filename || f.name,
+                        sender: 'SharePoint',
+                        receivedAt: f.lastModified || new Date().toISOString(),
+                        sourceType: 'sharepoint',
+                        filename: dl.filename || f.name,
+                        mimeType: dl.mimeType || f.mimeType,
+                        sizeBytes: dl.buffer.length,
+                        text: extracted.text,
+                        chunks: extracted.chunks || []
+                    });
+                }
+            } catch (fileErr) {
+                skipped.push({ id: f.id, name: f.name, reason: fileErr.message });
+            }
+        }
+
+        if (candidates.length === 0) {
+            const firstReason = skipped[0]?.reason || 'No extractable text found in the selected SharePoint file(s).';
             return res.status(400).json({ success: false, error: firstReason, skipped });
         }
 

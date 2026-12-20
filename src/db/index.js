@@ -471,6 +471,17 @@ async function initDatabase() {
                         console.log(`📁 [Control Plane DB] Added default Google Drive target (${gdriveDefault.target_name})`);
                     }
                 }
+                const hasSharePointTarget = existingTargets.some(r => String(r.provider_type || '').toLowerCase() === 'sharepoint');
+                if (!hasSharePointTarget) {
+                    const spDefault = DEFAULT_TARGETS.find(t => t.provider_type === 'sharepoint');
+                    if (spDefault) {
+                        await run(`
+                            INSERT INTO targets (target_id, target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, is_active)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        `, [spDefault.target_id, spDefault.target_name, spDefault.provider_type, spDefault.endpoint, spDefault.bucket, spDefault.credentials, spDefault.access_key, spDefault.secret_key, spDefault.region, spDefault.is_active]);
+                        console.log(`🟦 [Control Plane DB] Added default SharePoint target (${spDefault.target_name})`);
+                    }
+                }
                 // Backfill access_key / secret_key on any existing targets that only stored credentials
                 for (const row of existingTargets) {
                     if (row.credentials && (!row.access_key && !row.secret_key)) {
