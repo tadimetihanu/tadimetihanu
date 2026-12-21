@@ -84,7 +84,7 @@ function extractDataSourcePaths(sql) {
         }
     }
     // Also catch bare s3:// or az:// URIs if any
-    const uriRegex = /(?:s3|az|gdrive|sharepoint|https?):\/\/[^\s"',;)\]]+/gi;
+    const uriRegex = /(?:s3|az|gdrive|sharepoint|onedrive|https?):\/\/[^\s"',;)\]]+/gi;
     for (const m of sql.matchAll(uriRegex)) {
         if (m[0]) paths.add(m[0].trim());
     }
@@ -109,6 +109,7 @@ function detectStorageProvider(target, paths = []) {
         if (pt.includes('s3') || pt.includes('aws')) return 's3';
         if (pt.includes('gdrive') || pt.includes('google')) return 'gdrive';
         if (pt.includes('sharepoint')) return 'sharepoint';
+        if (pt.includes('onedrive')) return 'onedrive';
         if (pt.includes('local')) return 'local';
         return pt;
     }
@@ -117,6 +118,7 @@ function detectStorageProvider(target, paths = []) {
     if (combined.includes('s3://') || combined.includes('amazonaws.com')) return 's3';
     if (combined.includes('gdrive://')) return 'gdrive';
     if (combined.includes('sharepoint://')) return 'sharepoint';
+    if (combined.includes('onedrive://')) return 'onedrive';
     return 's3';
 }
 

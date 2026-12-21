@@ -131,6 +131,36 @@ if (_urlParams.get('sharepoint_error')) {
         }
     }, 500);
 }
+if (_urlParams.get('onedrive_connected') === '1') {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    window.addEventListener('DOMContentLoaded', () => {
+        setTimeout(async () => {
+            if (localStorage.getItem('ciq_token')) {
+                try {
+                    if (typeof loadTargets === 'function') await loadTargets();
+                    const odTarget = (_targets || []).find(t => (t.provider_type || '').toLowerCase() === 'onedrive');
+                    if (odTarget && typeof window.selectTarget === 'function') {
+                        window.selectTarget(odTarget.target_id);
+                    }
+                } catch (_) {}
+                if (typeof showToast === 'function') {
+                    showToast('Microsoft OneDrive connected successfully and ready as a Target!', 'success');
+                }
+            }
+        }, 400);
+    });
+}
+if (_urlParams.get('onedrive_error')) {
+    const odErrMsg = _urlParams.get('onedrive_error');
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setTimeout(() => {
+        if (typeof showToast === 'function') {
+            showToast('OneDrive connection failed: ' + odErrMsg, 'error');
+        } else {
+            alert('OneDrive connection failed: ' + odErrMsg);
+        }
+    }, 500);
+}
 // -------------------------
 let _token = null;
 let _user = null;
@@ -2439,11 +2469,12 @@ function renderTargets() {
         li.className = 'browser-item';
         li.style.listStyle = 'none';
 
-        // Use orange for MinIO and Azure, Google branding for Google Drive, SharePoint teal-blue, R2 for Cloudflare
+        // Use orange for MinIO and Azure, Google branding for Google Drive, SharePoint teal-blue, OneDrive sky-blue, R2 for Cloudflare
         const type = (t.provider_type || '').toLowerCase();
         const isOrange = ['minio', 'azure', 'adls', 'blob'].includes(type);
         const isGDrive = ['gdrive', 'googledrive', 'drive'].includes(type);
         const isSharePoint = type === 'sharepoint';
+        const isOneDrive = type === 'onedrive';
         const isR2 = ['r2', 'cloudflare'].includes(type);
 
         let bgStyle = isOrange ? 'background:var(--orange);' : 'background:var(--primary);';
@@ -2455,6 +2486,9 @@ function renderTargets() {
         } else if (isSharePoint) {
             bgStyle = 'background: linear-gradient(135deg, #036c70 0%, #0078d4 100%); box-shadow: 0 2px 8px rgba(0, 120, 212, 0.4);';
             badgeContent = 'SP';
+        } else if (isOneDrive) {
+            bgStyle = 'background: linear-gradient(135deg, #0364b8 0%, #28a8ea 100%); box-shadow: 0 2px 8px rgba(40, 168, 234, 0.4);';
+            badgeContent = 'OD';
         } else if (isR2) {
             bgStyle = 'background: #F38020; box-shadow: 0 2px 8px rgba(243, 128, 32, 0.4);';
             badgeContent = 'R2';
@@ -2462,12 +2496,12 @@ function renderTargets() {
 
         li.innerHTML = `
             <div class="target-card ${t.target_id === _activeTargetId ? 'active' : ''}" onclick="window.selectTarget('${t.target_id}')" style="cursor:pointer; padding:12px; border-radius:12px; border:1px solid var(--border); display:flex; gap:12px; align-items:center; margin-bottom:8px; background:var(--glass);">
-                <div style="width:32px; height:32px; border-radius:8px; ${bgStyle} color:white; display:flex; align-items:center; justify-content:center; font-weight:700; font-size: ${isSharePoint || isR2 ? '0.78rem' : '1rem'};">${badgeContent}</div>
+                <div style="width:32px; height:32px; border-radius:8px; ${bgStyle} color:white; display:flex; align-items:center; justify-content:center; font-weight:700; font-size: ${isSharePoint || isOneDrive || isR2 ? '0.78rem' : '1rem'};">${badgeContent}</div>
                 <div style="flex:1;">
                     <p style="margin:0; font-size:0.85rem; font-weight:700;">${t.target_name}</p>
                     <div style="display:flex; align-items:center; gap:5px;">
                         <span style="width:6px; height:6px; background:${t.is_active ? '#10b981' : '#ef4444'}; border-radius:10px;"></span>
-                        <small style="font-size:0.65rem; color:var(--text-muted);">${t.is_active ? (isGDrive ? 'Google Drive Active' : isSharePoint ? 'SharePoint Active' : 'Online') : 'Offline'}</small>
+                        <small style="font-size:0.65rem; color:var(--text-muted);">${t.is_active ? (isGDrive ? 'Google Drive Active' : isSharePoint ? 'SharePoint Active' : isOneDrive ? 'OneDrive Active' : 'Online') : 'Offline'}</small>
                     </div>
                 </div>
             </div>`;
@@ -2483,8 +2517,12 @@ function isSharePointTarget(target) {
     return Boolean(target && (target.provider_type || '').toLowerCase() === 'sharepoint');
 }
 
+function isOneDriveTarget(target) {
+    return Boolean(target && (target.provider_type || '').toLowerCase() === 'onedrive');
+}
+
 function isCloudDriveTarget(target) {
-    return isGoogleDriveTarget(target) || isSharePointTarget(target);
+    return isGoogleDriveTarget(target) || isSharePointTarget(target) || isOneDriveTarget(target);
 }
 
 window.connectSharePoint = async () => {
@@ -2502,10 +2540,28 @@ window.connectSharePoint = async () => {
     }
 };
 
+window.connectOneDrive = async () => {
+    try {
+        const res = await apiFetch('/api/onedrive/oauth/url', { method: 'POST' });
+        if (res && res.configured && res.url) {
+            window.location.href = res.url;
+            return;
+        }
+        if (typeof showToast === 'function') {
+            showToast(res?.error || 'Microsoft OneDrive OAuth is not configured on the server. Add Azure AD Client ID/Secret in Admin Targets or .env.', 'warning');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(`OneDrive connect failed: ${err.message}`, 'error');
+    }
+};
+
 window.connectActiveCloudDriveTarget = () => {
     const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
     if (isSharePointTarget(activeTarget)) {
         return window.connectSharePoint();
+    }
+    if (isOneDriveTarget(activeTarget)) {
+        return window.connectOneDrive();
     }
     return window.connectGoogleDrive();
 };
@@ -2517,6 +2573,9 @@ window.selectTarget = (id) => {
     if (isSharePointTarget(t)) {
         _activeDriveFolderId = 'root';
         _activeDriveFolderName = (t && t.bucket ? t.bucket : 'Shared Documents') || 'Shared Documents';
+    } else if (isOneDriveTarget(t)) {
+        _activeDriveFolderId = (t && t.bucket ? t.bucket : 'root') || 'root';
+        _activeDriveFolderName = _activeDriveFolderId === 'root' ? 'My OneDrive' : _activeDriveFolderId;
     } else {
         _activeDriveFolderId = (t && t.bucket ? t.bucket : 'root') || 'root';
         _activeDriveFolderName = _activeDriveFolderId === 'root' ? 'Root' : _activeDriveFolderId;
@@ -2533,6 +2592,8 @@ window.openActiveDriveFolder = (folderId, folderName) => {
     _activeDriveFolderId = folderId || 'root';
     if (isSharePointTarget(activeTarget) && _activeDriveFolderId === 'root') {
         _activeDriveFolderName = (activeTarget.bucket || 'Shared Documents');
+    } else if (isOneDriveTarget(activeTarget) && _activeDriveFolderId === 'root') {
+        _activeDriveFolderName = 'My OneDrive';
     } else {
         _activeDriveFolderName = folderName || (_activeDriveFolderId === 'root' ? 'Root' : _activeDriveFolderId);
     }
@@ -2551,21 +2612,22 @@ async function loadFiles() {
     const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
     const isGDrive = isGoogleDriveTarget(activeTarget);
     const isSharePoint = isSharePointTarget(activeTarget);
-    const isCloudDrive = isGDrive || isSharePoint;
+    const isOneDrive = isOneDriveTarget(activeTarget);
+    const isCloudDrive = isGDrive || isSharePoint || isOneDrive;
     const driveBar = document.getElementById('gdrive-target-bar');
     if (driveBar) {
         driveBar.style.display = isCloudDrive ? 'block' : 'none';
         if (isCloudDrive) {
-            driveBar.style.borderColor = isSharePoint ? '#bae6fd' : '#bfdbfe';
-            driveBar.style.background = isSharePoint ? '#f0f9ff' : '#eff6ff';
+            driveBar.style.borderColor = (isSharePoint || isOneDrive) ? '#bae6fd' : '#bfdbfe';
+            driveBar.style.background = (isSharePoint || isOneDrive) ? '#f0f9ff' : '#eff6ff';
             const folderLabel = document.getElementById('gdrive-target-folder-label');
             const rootBtn = document.getElementById('gdrive-target-root-btn');
             const searchInput = document.getElementById('gdrive-target-search');
             const mlBtn = document.getElementById('gdrive-target-ml-btn');
             const defaultRoot = isSharePoint ? 'root' : ((activeTarget.bucket || 'root').trim() || 'root');
-            if (folderLabel) folderLabel.textContent = _activeDriveFolderName || (isSharePoint ? 'Shared Documents' : 'Root');
+            if (folderLabel) folderLabel.textContent = _activeDriveFolderName || (isSharePoint ? 'Shared Documents' : isOneDrive ? 'My OneDrive' : 'Root');
             if (rootBtn) rootBtn.style.display = _activeDriveFolderId !== defaultRoot ? 'inline-block' : 'none';
-            if (searchInput) searchInput.placeholder = isSharePoint ? 'Search SharePoint files...' : 'Search Drive files...';
+            if (searchInput) searchInput.placeholder = isSharePoint ? 'Search SharePoint files...' : isOneDrive ? 'Search OneDrive files...' : 'Search Drive files...';
             if (mlBtn) mlBtn.style.display = isGDrive ? 'inline-block' : 'none';
         }
     }
@@ -2602,7 +2664,7 @@ async function loadFiles() {
             renderFileList(_allFiles);
         } else {
             if (isCloudDrive) {
-                const label = isSharePoint ? 'SharePoint' : 'Google Drive';
+                const label = isSharePoint ? 'SharePoint' : isOneDrive ? 'OneDrive' : 'Google Drive';
                 list.innerHTML = `<li style="padding:12px; font-size:0.78rem; color:#9a3412; background:#fff7ed; border-radius:8px; border:1px solid #fed7aa;">
                     <div style="font-weight:700; margin-bottom:6px;">⚠️ ${escapeGmailHtml(data.error || `${label} access required`)}</div>
                     <button type="button" class="btn btn-primary" onclick="window.connectActiveCloudDriveTarget()" style="font-size:0.72rem; padding:4px 10px; background:#2563eb; border-color:#2563eb; color:white;">🔗 Connect ${label}</button>
@@ -2665,7 +2727,7 @@ function renderFileList(files) {
             mime.startsWith('text/') ||
             ['pdf', 'docx', 'txt', 'md', 'csv', 'tsv', 'json', 'log', 'yaml', 'yml', 'xml', 'html', 'htm'].includes(ext)
         );
-        const isSampleId = !f.id || String(f.id).startsWith('gdrive-file-') || String(f.id).startsWith('gdrive-cached-') || String(f.id).startsWith('sp-file-') || String(f.id).startsWith('sp-cached-');
+        const isSampleId = !f.id || String(f.id).startsWith('gdrive-file-') || String(f.id).startsWith('gdrive-cached-') || String(f.id).startsWith('sp-file-') || String(f.id).startsWith('sp-cached-') || String(f.id).startsWith('od-file-') || String(f.id).startsWith('od-cached-');
         
         return `<li style="padding:10px 12px; font-size:0.8rem; border-radius:8px; display:flex; gap:10px; align-items:center; justify-content: space-between; border-bottom:1px solid var(--border);">
             <div onclick="window.handleExplorerFileClick(${idx})" style="display:flex; gap:10px; align-items:center; cursor:pointer; flex-grow: 1; min-width:0;">
@@ -2695,6 +2757,26 @@ window.analyzeExplorerDriveFile = async (e, idx) => {
     const f = _renderedFiles[idx];
     if (!f) return;
     const activeTarget = _targets.find(t => t.target_id === _activeTargetId);
+    if (isOneDriveTarget(activeTarget)) {
+        try {
+            if (typeof showToast === 'function') showToast(`Running Document ML on OneDrive file "${f.name}"...`, 'info');
+            const res = await apiFetch('/api/onedrive/analyze-ml', {
+                method: 'POST',
+                body: { targetId: _activeTargetId, fileId: f.id, filename: f.name, mimeType: f.mimeType }
+            });
+            if (!res || res.success === false) {
+                throw new Error(res?.error || 'OneDrive Document ML failed');
+            }
+            await window.openGoogleDriveModal();
+            window._gdriveMlDocuments = res.documents || [];
+            if (typeof renderDriveMlInspector === 'function') {
+                renderDriveMlInspector(window._gdriveMlDocuments);
+            }
+        } catch (err) {
+            if (typeof showToast === 'function') showToast(err.message, 'error');
+        }
+        return;
+    }
     if (isSharePointTarget(activeTarget)) {
         try {
             if (typeof showToast === 'function') showToast(`Running Document ML on SharePoint file "${f.name}"...`, 'info');
@@ -2727,7 +2809,7 @@ window.downloadFile = function(e, fileNameOrIdx) {
     if (!_activeTargetId) return;
     const fileObj = typeof fileNameOrIdx === 'number' ? _renderedFiles[fileNameOrIdx] : null;
     const fileName = fileObj ? fileObj.name : String(fileNameOrIdx || '');
-    const isSampleId = !fileObj || !fileObj.id || String(fileObj.id).startsWith('gdrive-file-') || String(fileObj.id).startsWith('gdrive-cached-') || String(fileObj.id).startsWith('sp-file-') || String(fileObj.id).startsWith('sp-cached-');
+    const isSampleId = !fileObj || !fileObj.id || String(fileObj.id).startsWith('gdrive-file-') || String(fileObj.id).startsWith('gdrive-cached-') || String(fileObj.id).startsWith('sp-file-') || String(fileObj.id).startsWith('sp-cached-') || String(fileObj.id).startsWith('od-file-') || String(fileObj.id).startsWith('od-cached-');
     const fileId = !isSampleId ? fileObj.id : '';
     let url = `/api/download/${_activeTargetId}?fileName=${encodeURIComponent(fileName)}`;
     if (fileId) url += `&fileId=${encodeURIComponent(fileId)}`;
@@ -3682,9 +3764,36 @@ window.openSettings = () => {
     document.getElementById('settings-modal').style.display = 'flex';
     refreshSettingsGdriveStatus();
     refreshSettingsSharePointStatus();
+    refreshSettingsOneDriveStatus();
 };
 window.closeSettings = () => document.getElementById('settings-modal').style.display = 'none';
 window.closeSettingsModal = (e) => { if (e.target.id === 'settings-modal') window.closeSettings(); };
+
+async function refreshSettingsOneDriveStatus() {
+    const statusEl = document.getElementById('cfg-onedrive-oauth-status');
+    const btnEl = document.getElementById('cfg-onedrive-connect-btn');
+    if (!statusEl) return;
+    try {
+        const res = await apiFetch('/api/onedrive/status');
+        if (res?.connected && !res?.error) {
+            statusEl.textContent = `🟢 Connected: ${res.userEmail || res.ownerLabel || res.driveName || 'OneDrive'}`;
+            statusEl.style.color = '#166534';
+            if (btnEl) btnEl.textContent = '🔄 Reconnect OneDrive';
+        } else if (res?.connected && res?.error) {
+            statusEl.textContent = `⚠️ ${res.error}`;
+            statusEl.style.color = '#9a3412';
+            if (btnEl) btnEl.textContent = '🔄 Reconnect OneDrive';
+        } else {
+            statusEl.textContent = res?.oauthConfigured
+                ? '⚪ Not connected yet — click Connect OneDrive to authorize.'
+                : '⚪ Using local/demo OneDrive cache (configure Microsoft OAuth or Azure AD App credentials for live OneDrive).';
+            statusEl.style.color = 'var(--text-muted)';
+            if (btnEl) btnEl.textContent = '🔗 Connect OneDrive';
+        }
+    } catch (_) {
+        statusEl.textContent = '⚪ Could not verify OneDrive connection status.';
+    }
+}
 
 async function refreshSettingsSharePointStatus() {
     const statusEl = document.getElementById('cfg-sharepoint-oauth-status');
@@ -3740,13 +3849,14 @@ async function refreshSettingsGdriveStatus() {
 
 window.switchSettingsTab = (tab) => {
     _activeSettingsTab = tab;
-    ['minio', 'minio2', 's3', 'azure', 'adls', 'gdrive', 'sharepoint'].forEach(t => {
+    ['minio', 'minio2', 's3', 'azure', 'adls', 'gdrive', 'sharepoint', 'onedrive'].forEach(t => {
         const el = document.getElementById('settings-tab-' + t);
-        if (el) el.style.display = t === tab ? (t === 'azure' || t === 'adls' || t === 'gdrive' || t === 'sharepoint' ? 'flex' : 'grid') : 'none';
+        if (el) el.style.display = t === tab ? (t === 'azure' || t === 'adls' || t === 'gdrive' || t === 'sharepoint' || t === 'onedrive' ? 'flex' : 'grid') : 'none';
         document.getElementById('tab-btn-' + t)?.classList.toggle('active', t === tab);
     });
     if (tab === 'gdrive') refreshSettingsGdriveStatus();
     if (tab === 'sharepoint') refreshSettingsSharePointStatus();
+    if (tab === 'onedrive') refreshSettingsOneDriveStatus();
 };
 
 const CFG_KEY = 'ciq_connection_cfg';
@@ -3769,6 +3879,10 @@ function loadSettingsFromStorage() {
         set('cfg-sharepoint-site', s.sharepoint?.site);
         set('cfg-sharepoint-library', s.sharepoint?.library);
         set('cfg-sharepoint-tenant', s.sharepoint?.tenant);
+        set('cfg-onedrive-name', s.onedrive?.name);
+        set('cfg-onedrive-user', s.onedrive?.user);
+        set('cfg-onedrive-folder', s.onedrive?.folder);
+        set('cfg-onedrive-tenant', s.onedrive?.tenant);
     } catch(e) {}
 }
 
@@ -3779,6 +3893,12 @@ window.saveSettings = async () => {
     const spSite = (document.getElementById('cfg-sharepoint-site')?.value || '').trim();
     const spLibrary = (document.getElementById('cfg-sharepoint-library')?.value || 'Shared Documents').trim() || 'Shared Documents';
     const spTenant = (document.getElementById('cfg-sharepoint-tenant')?.value || 'common').trim() || 'common';
+    const odName = (document.getElementById('cfg-onedrive-name')?.value || 'Microsoft OneDrive').trim();
+    const odUser = (document.getElementById('cfg-onedrive-user')?.value || '').trim();
+    const odFolder = (document.getElementById('cfg-onedrive-folder')?.value || 'root').trim() || 'root';
+    const odTenant = (document.getElementById('cfg-onedrive-tenant')?.value || 'common').trim() || 'common';
+    const odAccess = (document.getElementById('cfg-onedrive-access')?.value || '').trim();
+    const odSecret = (document.getElementById('cfg-onedrive-secret')?.value || '').trim();
     const cfg = {
         minio: {
             endpoint: document.getElementById('cfg-minio-endpoint')?.value,
@@ -3804,6 +3924,12 @@ window.saveSettings = async () => {
             site: spSite,
             library: spLibrary,
             tenant: spTenant
+        },
+        onedrive: {
+            name: odName,
+            user: odUser,
+            folder: odFolder,
+            tenant: odTenant
         }
     };
     localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
@@ -3838,6 +3964,27 @@ window.saveSettings = async () => {
             return;
         } catch (err) {
             if (typeof showToast === 'function') showToast('Could not save SharePoint target: ' + err.message, 'error');
+        }
+    } else if (_activeSettingsTab === 'onedrive') {
+        try {
+            const odBody = { target_name: odName, endpoint: odUser, bucket: odFolder, tenantId: odTenant };
+            if (odAccess) odBody.access_key = odAccess;
+            if (odSecret) odBody.secret_key = odSecret;
+            const res = await apiFetch('/api/onedrive/ensure-target', {
+                method: 'POST',
+                body: JSON.stringify(odBody)
+            });
+            const secretInput = document.getElementById('cfg-onedrive-secret');
+            if (secretInput) secretInput.value = '';
+            window.closeSettings();
+            await loadTargets();
+            if (res?.target?.target_id) {
+                window.selectTarget(res.target.target_id);
+            }
+            if (typeof showToast === 'function') showToast('OneDrive target saved & activated!', 'success');
+            return;
+        } catch (err) {
+            if (typeof showToast === 'function') showToast('Could not save OneDrive target: ' + err.message, 'error');
         }
     }
     window.closeSettings();
@@ -3876,6 +4023,21 @@ window.testConnection = async () => {
             } else {
                 if (statusBox) statusBox.innerHTML = '<span style="color:#d97706;">⚪ Not connected to SharePoint yet. Click "Connect SharePoint" or configure Azure AD credentials.</span>';
                 alert('⚪ SharePoint is in demo cache mode. Click "Connect SharePoint" above or configure Azure AD credentials in Admin Targets.');
+            }
+            return;
+        }
+        if (_activeSettingsTab === 'onedrive') {
+            const res = await apiFetch('/api/onedrive/status');
+            const statusBox = document.getElementById('test-status-onedrive');
+            if (res?.connected && !res?.error) {
+                if (statusBox) statusBox.innerHTML = `<span style="color:#10b981;">✅ Connected to OneDrive (${escapeGmailHtml(res.ownerLabel || res.userEmail || res.driveName || 'Authorized')})</span>`;
+                alert(`✅ Connected to OneDrive (${res.ownerLabel || res.userEmail || res.driveName || 'Authorized'})!`);
+            } else if (res?.error) {
+                if (statusBox) statusBox.innerHTML = `<span style="color:#ef4444;">⚠️ ${escapeGmailHtml(res.error)}</span>`;
+                alert('⚠️ ' + res.error);
+            } else {
+                if (statusBox) statusBox.innerHTML = '<span style="color:#d97706;">⚪ Not connected to OneDrive yet. Click "Connect OneDrive" or configure Azure AD credentials.</span>';
+                alert('⚪ OneDrive is in demo cache mode. Click "Connect OneDrive" above or configure Azure AD credentials in Admin Targets.');
             }
             return;
         }
@@ -4712,7 +4874,10 @@ window.openTargetEditor = async (targetId = null) => {
         <div style="background:var(--glass-heavy); padding:20px; border-radius:15px; border:1px solid var(--border);">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
                 <h3 style="margin:0;">${targetId ? '📝 Edit Target' : '➕ Add New Target'}</h3>
-                ${!targetId ? '<button class="ghost-btn" style="border-color:#4285F4; color:#4285F4; font-size:0.75rem;" onclick="window.fillDemoGDrive()">✨ Fast Fill Google Drive Demo</button>' : ''}
+                ${!targetId ? `<div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="ghost-btn" style="border-color:#4285F4; color:#4285F4; font-size:0.75rem;" onclick="window.fillDemoGDrive()">✨ Fast Fill Google Drive Demo</button>
+                    <button class="ghost-btn" style="border-color:#0284c7; color:#0284c7; font-size:0.75rem;" onclick="window.fillDemoOneDrive()">☁️ Fast Fill OneDrive Demo</button>
+                </div>` : ''}
             </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:15px;">
                 <div><label class="cfg-lbl">Target Name</label><input id="tgt-name" class="cfg-input" value="${target.target_name || ''}"></div>
@@ -4792,11 +4957,12 @@ window.handleTargetTypeChange = (type) => {
         const accessLabel = document.getElementById('lbl-access');
         const secretLabel = document.getElementById('lbl-secret');
         const endpointLabel = document.getElementById('lbl-endpoint');
-        if (accessLabel) accessLabel.innerText = 'Microsoft Account Email';
-        if (secretLabel) secretLabel.innerText = 'Password';
-        if (endpointLabel) endpointLabel.innerText = 'Azure App Client ID';
-        if (bucketLabel) bucketLabel.innerText = 'Folder ID (or root)';
+        if (endpointLabel) endpointLabel.innerText = 'Microsoft User Email / UPN (Optional — for App-Only access)';
+        if (endpointInput) endpointInput.placeholder = 'alex@contoso.com (leave blank for signed-in user)';
+        if (bucketLabel) bucketLabel.innerText = 'Root Folder Path / ID (or root)';
         if (bucketInput && !bucketInput.value) bucketInput.value = 'root';
+        if (accessLabel) accessLabel.innerText = 'Username / Azure AD Client ID (or demo-*)';
+        if (secretLabel) secretLabel.innerText = 'Password / Client Secret (or Secret:RefreshToken)';
         if (regionInput && !regionInput.value) regionInput.value = 'common';
     } else if (type === 'r2' || type === 'cloudflare') {
         if (endpointInput) endpointInput.placeholder = 'https://<ACCOUNT_ID>.r2.cloudflarestorage.com';
@@ -4824,6 +4990,17 @@ window.fillDemoGDrive = () => {
     document.getElementById('tgt-access').value = 'demo-service-account@google-drive-lake.iam.gserviceaccount.com';
     document.getElementById('tgt-secret').value = 'demo-private-key';
     document.getElementById('tgt-region').value = 'global';
+};
+
+window.fillDemoOneDrive = () => {
+    document.getElementById('tgt-name').value = 'Enterprise Microsoft OneDrive Lake';
+    document.getElementById('tgt-type').value = 'onedrive';
+    window.handleTargetTypeChange('onedrive');
+    document.getElementById('tgt-endpoint').value = '';
+    document.getElementById('tgt-bucket').value = 'root';
+    document.getElementById('tgt-access').value = 'demo-onedrive-user@contoso.com';
+    document.getElementById('tgt-secret').value = 'demo-onedrive-secret';
+    document.getElementById('tgt-region').value = 'common';
 };
 
 window.saveTarget = async (id) => {

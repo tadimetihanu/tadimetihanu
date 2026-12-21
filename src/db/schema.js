@@ -870,6 +870,18 @@ const DEFAULT_TARGETS = [
         secret_key: '',
         region: 'common',
         is_active: 1
+    },
+    {
+        target_id: '9a2c4e6f-1b3d-4e5a-8c7b-2d4f6a8c0e12',
+        target_name: 'Microsoft OneDrive',
+        provider_type: 'onedrive',
+        endpoint: '',
+        bucket: 'root',
+        credentials: '',
+        access_key: '',
+        secret_key: '',
+        region: 'common',
+        is_active: 1
     }
 ];
 

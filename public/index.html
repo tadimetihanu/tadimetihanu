@@ -1356,6 +1356,7 @@
                 <button class="cfg-tab" id="tab-btn-adls" onclick="switchSettingsTab('adls')">ADLS</button>
                 <button class="cfg-tab" id="tab-btn-gdrive" onclick="switchSettingsTab('gdrive')">📁 Google Drive</button>
                 <button class="cfg-tab" id="tab-btn-sharepoint" onclick="switchSettingsTab('sharepoint')">🟦 SharePoint</button>
+                <button class="cfg-tab" id="tab-btn-onedrive" onclick="switchSettingsTab('onedrive')">☁️ OneDrive</button>
             </div>
 
             <!-- Scrollable body: wraps both tabs -->
@@ -1473,6 +1474,37 @@
                         <input id="cfg-sharepoint-tenant" class="cfg-input" value="common" placeholder="common"></div>
                 </div>
                 <div id="test-status-sharepoint" class="conn-status"></div>
+            </div>
+
+            <!-- OneDrive Target Tab -->
+            <div id="settings-tab-onedrive" style="padding:20px 24px; display:none; gap:12px; font-size:0.85rem; flex-direction:column;">
+                <div style="background:rgba(0,120,212,0.08); border:1px solid rgba(0,120,212,0.25); border-radius:10px; padding:12px; font-size:0.75rem; color:var(--text); line-height:1.5; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div>
+                        <div style="font-weight:700; color:#0284c7;">☁️ Microsoft OneDrive Target</div>
+                        <div id="cfg-onedrive-oauth-status" style="color:var(--text-muted); margin-top:2px;">Checking OneDrive connection status...</div>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="cfg-onedrive-connect-btn" onclick="window.connectOneDrive()" style="font-size:0.74rem; padding:6px 12px; background:#0284c7; border-color:#0284c7; color:white;">🔗 Connect OneDrive</button>
+                </div>
+                <div><label class="cfg-lbl">Target Name</label>
+                    <input id="cfg-onedrive-name" class="cfg-input" value="Microsoft OneDrive" placeholder="Microsoft OneDrive"></div>
+                <div><label class="cfg-lbl">Microsoft User Email / UPN (Optional — for App-Only access)</label>
+                    <input id="cfg-onedrive-user" class="cfg-input" placeholder="alex@contoso.com (leave blank for signed-in user)"></div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                    <div><label class="cfg-lbl">Root Folder Path / ID</label>
+                        <input id="cfg-onedrive-folder" class="cfg-input" value="root" placeholder="root"></div>
+                    <div><label class="cfg-lbl">Tenant ID (or common)</label>
+                        <input id="cfg-onedrive-tenant" class="cfg-input" value="common" placeholder="common"></div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                    <div><label class="cfg-lbl">Username / Azure AD Client ID (Optional)</label>
+                        <input id="cfg-onedrive-access" class="cfg-input" autocomplete="off" placeholder="Client ID or demo-onedrive-user@contoso.com"></div>
+                    <div><label class="cfg-lbl">Password / Client Secret (Optional)</label>
+                        <input id="cfg-onedrive-secret" class="cfg-input" type="password" autocomplete="new-password" placeholder="Client Secret (or Secret:RefreshToken)"></div>
+                </div>
+                <div style="font-size:0.72rem; color:var(--text-muted); line-height:1.4;">
+                    Tip: Microsoft Graph requires <strong>OAuth</strong> ("Connect OneDrive") or an <strong>Azure AD Client ID + Secret</strong> for live access. Credentials starting with <code>demo-</code> use the local demo cache (never stored in browser localStorage).
+                </div>
+                <div id="test-status-onedrive" class="conn-status"></div>
             </div>
 
             </div><!-- end scrollable body -->

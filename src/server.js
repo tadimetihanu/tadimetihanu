@@ -45,6 +45,7 @@ const { checkAccess } = require('./middleware/checkAccess');
 const gmailScanner = require('./services/gmail_invoice_scanner');
 const gdrive = require('./drivers/gdrive');
 const sharepoint = require('./drivers/sharepoint');
+const onedrive = require('./drivers/onedrive');
 
 // Initialize Control Plane Database (PostgreSQL / SQLite)
 db.initDatabase().then(async () => {
@@ -269,6 +270,63 @@ async function ensureSharePointTargetForUser(userId, options = {}) {
     return target;
 }
 
+async function ensureOneDriveTargetForUser(userId, options = {}) {
+    let target = await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'onedrive' LIMIT 1");
+    const desiredName = (options.targetName || '').trim() || 'Microsoft OneDrive';
+    const desiredBucket = (options.folderId || options.bucket || '').trim() || 'root';
+    const desiredEndpoint = (options.endpoint || '').trim();
+    const desiredTenant = (options.tenantId || options.region || '').trim() || 'common';
+
+    if (!target) {
+        const preferredId = '9a2c4e6f-1b3d-4e5a-8c7b-2d4f6a8c0e12';
+        const idCollision = await db.get('SELECT target_id FROM targets WHERE target_id = ?', [preferredId]);
+        const targetId = idCollision ? crypto.randomUUID() : preferredId;
+        const synced = (options.allowUpdate && (options.accessKey || options.secretKey || options.credentials))
+            ? db.parseCredentials(options.credentials || '', options.accessKey || '', options.secretKey || '')
+            : { credentials: '', access_key: '', secret_key: '' };
+        await db.run(`
+            INSERT INTO targets (target_id, target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, is_active)
+            VALUES (?, ?, 'onedrive', ?, ?, ?, ?, ?, ?, 1)
+        `, [targetId, desiredName, desiredEndpoint, desiredBucket, synced.credentials, synced.access_key, synced.secret_key, desiredTenant]);
+        target = await db.get('SELECT * FROM targets WHERE target_id = ?', [targetId]);
+    } else if (options.allowUpdate && (options.targetName || options.folderId || options.bucket || options.endpoint !== undefined || options.tenantId || options.region || options.accessKey || options.secretKey || options.credentials)) {
+        const nextName = (options.targetName || '').trim() || target.target_name;
+        const nextBucket = (options.folderId || options.bucket || '').trim() || target.bucket || 'root';
+        const nextEndpoint = options.endpoint !== undefined ? String(options.endpoint).trim() : (target.endpoint || '');
+        const nextRegion = (options.tenantId || options.region || '').trim() || target.region || 'common';
+        if (options.accessKey || options.secretKey || options.credentials) {
+            const nextAk = options.accessKey !== undefined && String(options.accessKey).trim() ? String(options.accessKey).trim() : target.access_key;
+            const nextSk = options.secretKey !== undefined && String(options.secretKey).trim() ? String(options.secretKey).trim() : target.secret_key;
+            const synced = db.parseCredentials(options.credentials || '', nextAk, nextSk);
+            await db.run(
+                'UPDATE targets SET target_name = ?, endpoint = ?, bucket = ?, region = ?, credentials = ?, access_key = ?, secret_key = ? WHERE target_id = ?',
+                [nextName, nextEndpoint, nextBucket, nextRegion, synced.credentials, synced.access_key, synced.secret_key, target.target_id]
+            );
+        } else {
+            await db.run(
+                'UPDATE targets SET target_name = ?, endpoint = ?, bucket = ?, region = ? WHERE target_id = ?',
+                [nextName, nextEndpoint, nextBucket, nextRegion, target.target_id]
+            );
+        }
+        target = await db.get('SELECT * FROM targets WHERE target_id = ?', [target.target_id]);
+    }
+
+    if (userId && target) {
+        const existingPerm = await db.get(
+            'SELECT id FROM permissions WHERE subject_id = ? AND target_id = ?',
+            [userId, target.target_id]
+        );
+        if (!existingPerm) {
+            await db.run(
+                `INSERT INTO permissions (id, subject_id, subject_type, target_id, can_read, can_write, can_delete)
+                 VALUES (?, ?, 'user', ?, 1, 1, 0)`,
+                [`${userId}_${target.target_id}`, userId, target.target_id]
+            );
+        }
+    }
+    return target;
+}
+
 async function handleOAuthLogin(profile, res) {
     try {
         const email = profile.emails && profile.emails[0] ? profile.emails[0].value : (profile.userPrincipalName || null);
@@ -311,8 +369,9 @@ async function handleOAuthLogin(profile, res) {
                     connectionMode: 'oauth'
                 });
                 await ensureSharePointTargetForUser(user.user_id);
+                await ensureOneDriveTargetForUser(user.user_id);
             } catch (msConnErr) {
-                console.warn('[Auth] SharePoint connection sync warning:', msConnErr.message);
+                console.warn('[Auth] SharePoint/OneDrive connection sync warning:', msConnErr.message);
             }
         }
         const token = jwt.sign({ user_id: user.user_id, email: user.email, role: user.role }, SECRET_KEY, { expiresIn: '2h' });
@@ -387,27 +446,34 @@ app.get('/api/auth/microsoft', (req, res, next) => {
     passport.authenticate('microsoft', { prompt: 'select_account' })(req, res, next);
 });
 app.get('/api/auth/microsoft/callback', async (req, res, next) => {
-    const spState = sharepoint.parseSharePointOAuthState(req.query.state);
-    if (spState) {
+    const msState = sharepoint.parseMicrosoftOAuthState(req.query.state);
+    if (msState) {
+        const isOneDriveFlow = msState.purpose === 'onedrive_connect';
+        const errParam = isOneDriveFlow ? 'onedrive_error' : 'sharepoint_error';
+        const okParam = isOneDriveFlow ? 'onedrive_connected=1' : 'sharepoint_connected=1';
         if (req.query.error) {
-            return res.redirect(`/?sharepoint_error=${encodeURIComponent(req.query.error_description || req.query.error)}`);
+            return res.redirect(`/?${errParam}=${encodeURIComponent(req.query.error_description || req.query.error)}`);
         }
         if (!req.query.code) {
-            return res.redirect('/?sharepoint_error=missing_authorization_code');
+            return res.redirect(`/?${errParam}=missing_authorization_code`);
         }
         try {
             const redirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
             await sharepoint.exchangeSharePointAuthCode({
                 code: req.query.code,
-                userId: spState.user_id,
-                fallbackEmail: spState.email,
+                userId: msState.user_id,
+                fallbackEmail: msState.email,
                 redirectUri
             });
-            await ensureSharePointTargetForUser(spState.user_id).catch(() => {});
-            return res.redirect('/?sharepoint_connected=1');
+            if (isOneDriveFlow) {
+                await ensureOneDriveTargetForUser(msState.user_id).catch(() => {});
+            } else {
+                await ensureSharePointTargetForUser(msState.user_id).catch(() => {});
+            }
+            return res.redirect(`/?${okParam}`);
         } catch (err) {
-            console.error('[Microsoft SharePoint Callback Error]', err.message);
-            return res.redirect(`/?sharepoint_error=${encodeURIComponent(err.message)}`);
+            console.error(`[Microsoft ${isOneDriveFlow ? 'OneDrive' : 'SharePoint'} Callback Error]`, err.message);
+            return res.redirect(`/?${errParam}=${encodeURIComponent(err.message)}`);
         }
     }
     return passport.authenticate('microsoft', { failureRedirect: '/?error=auth_failed' })(req, res, () => handleOAuthLogin(req.user, res));
@@ -696,6 +762,7 @@ function getAzurePrefix(target) {
     const isAzure = (type === 'azure' || type === 'adls');
     const isGDrive = (type === 'gdrive' || type === 'googledrive');
     const isSharePoint = (type === 'sharepoint');
+    const isOneDrive = (type === 'onedrive');
     const isR2 = (type === 'r2' || type === 'cloudflare');
 
     let prefix;
@@ -705,6 +772,8 @@ function getAzurePrefix(target) {
         prefix = `gdrive://${target.bucket || 'root'}/`;
     } else if (isSharePoint) {
         prefix = `sharepoint://${target.bucket || 'Shared Documents'}/`;
+    } else if (isOneDrive) {
+        prefix = `onedrive://${target.bucket || 'root'}/`;
     } else if (isR2) {
         prefix = `r2://${target.bucket}/`;
     } else {
@@ -754,11 +823,13 @@ app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, r
         const pType = (target.provider_type || '').trim().toLowerCase();
         const isGDrive = pType === 'gdrive' || pType === 'googledrive';
         const isSharePoint = pType === 'sharepoint';
+        const isOneDrive = pType === 'onedrive';
+        const isMsDrive = isSharePoint || isOneDrive;
         const spRedirectUri = sharepoint.resolveMicrosoftRedirectUri(req);
 
         const files = await listFiles(targetId, {
             userId: req.user.user_id,
-            redirectUri: isSharePoint ? spRedirectUri : redirectUri,
+            redirectUri: isMsDrive ? spRedirectUri : redirectUri,
             folderId: req.query.folderId,
             q: req.query.q,
             mimeFilter: req.query.mimeFilter
@@ -773,13 +844,13 @@ app.get('/api/files/:targetId', authenticate, checkAccess('read'), async (req, r
                 authMode: clientInfo.authMode,
                 userEmail: clientInfo.connection?.gmailEmail || null
             };
-        } else if (isSharePoint) {
-            const spClientInfo = await sharepoint.getSharePointClient(target, { userId: req.user.user_id, redirectUri: spRedirectUri });
-            payload.folderId = (req.query.folderId || 'root').trim() || 'root';
+        } else if (isMsDrive) {
+            const msClientInfo = await sharepoint.getSharePointClient(target, { userId: req.user.user_id, redirectUri: spRedirectUri });
+            payload.folderId = (req.query.folderId || (isOneDrive ? (target.bucket || 'root') : 'root')).trim() || 'root';
             payload.driveStatus = {
-                connected: spClientInfo.authMode !== 'demo',
-                authMode: spClientInfo.authMode,
-                userEmail: spClientInfo.connection?.msEmail || (spClientInfo.authMode === 'app_only' ? 'App-Only Service Principal' : null)
+                connected: msClientInfo.authMode !== 'demo',
+                authMode: msClientInfo.authMode,
+                userEmail: msClientInfo.connection?.msEmail || (msClientInfo.authMode === 'app_only' ? 'App-Only Service Principal' : null)
             };
         }
         res.json(payload);
@@ -812,11 +883,11 @@ app.get('/api/download/:targetId', authenticate, checkAccess('read'), async (req
         const tempFilePath = path.join(os.tmpdir(), `dl-${crypto.randomUUID()}-${baseDisplayName}`);
 
         const targetObj = await getTarget(targetId).catch(() => ({}));
-        const isSp = (targetObj.provider_type || '').toLowerCase() === 'sharepoint';
+        const isMs = ['sharepoint', 'onedrive'].includes((targetObj.provider_type || '').toLowerCase());
         // Download to local temp file
         const dlMeta = await downloadFile(targetId, fileName || '', tempFilePath, {
             userId: req.user.user_id,
-            redirectUri: isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
+            redirectUri: isMs ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
             fileId: fileId || undefined,
             folderId: folderId || undefined
         });
@@ -1043,10 +1114,10 @@ app.get('/api/schema/:targetId', authenticate, checkAccess('read'), async (req, 
 app.post('/api/admin/test-connection', authenticate, isAdmin, async (req, res) => {
     try {
         const { testConnection } = require('./drivers/storage');
-        const isSp = (req.body?.type || '').toLowerCase() === 'sharepoint';
+        const isMs = ['sharepoint', 'onedrive'].includes((req.body?.type || '').toLowerCase());
         const results = await testConnection(req.body, {
             userId: req.user.user_id,
-            redirectUri: isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
+            redirectUri: isMs ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
             requireLive: Boolean(req.body?.requireLive)
         });
         res.json({ success: true, ...results });
@@ -1119,8 +1190,8 @@ app.post('/api/upload/:targetId', authenticate, checkAccess('write'), handleMult
         const nowIso = new Date().toISOString();
 
         const targetObj = await getTarget(targetId).catch(() => ({}));
-        const isSp = (targetObj.provider_type || '').toLowerCase() === 'sharepoint';
-        const oauthRedirect = isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req);
+        const isMs = ['sharepoint', 'onedrive'].includes((targetObj.provider_type || '').toLowerCase());
+        const oauthRedirect = isMs ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req);
 
         const CONCURRENCY = 3;
         for (let idx = 0; idx < req.files.length; idx += CONCURRENCY) {
@@ -1202,10 +1273,10 @@ app.post('/api/upload-chunk/:targetId', authenticate, checkAccess('write'), hand
 
         const stat = fs.statSync(stagingPath);
         const targetObj = await getTarget(targetId).catch(() => ({}));
-        const isSp = (targetObj.provider_type || '').toLowerCase() === 'sharepoint';
+        const isMs = ['sharepoint', 'onedrive'].includes((targetObj.provider_type || '').toLowerCase());
         const driveOpts = {
             userId: req.user.user_id,
-            redirectUri: isSp ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
+            redirectUri: isMs ? sharepoint.resolveMicrosoftRedirectUri(req) : gmailScanner.resolveOAuthRedirectUri(req),
             folderId: req.body?.folderId || undefined
         };
         let result;
@@ -2158,6 +2229,182 @@ app.post('/api/sharepoint/analyze-ml', authenticate, async (req, res) => {
 
         if (candidates.length === 0) {
             const firstReason = skipped[0]?.reason || 'No extractable text found in the selected SharePoint file(s).';
+            return res.status(400).json({ success: false, error: firstReason, skipped });
+        }
+
+        const mlResult = await gmailScanner.analyzeDocumentsWithMl(candidates, {
+            userId: req.user.user_id,
+            tenantId,
+            onlyInvoices: Boolean(onlyInvoices)
+        });
+
+        res.json({
+            success: true,
+            analyzedCount: mlResult.invoices.length,
+            skippedNonInvoices: mlResult.skippedNonInvoices,
+            skippedUnsupported: skipped,
+            documents: mlResult.invoices
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ── MICROSOFT ONEDRIVE TARGET & DOCUMENT ML ROUTES ─────────
+app.get('/api/onedrive/status', authenticate, async (req, res) => {
+    try {
+        const redirectUri = onedrive.resolveMicrosoftRedirectUri(req);
+        const target = req.query.targetId
+            ? await getTarget(req.query.targetId).catch(() => ({}))
+            : (await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'onedrive' LIMIT 1")) || {};
+        const status = await onedrive.getOneDriveStatusForUser(req.user.user_id, target, redirectUri);
+        res.json({ success: true, ...status });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/onedrive/oauth/url', authenticate, async (req, res) => {
+    try {
+        const redirectUri = onedrive.resolveMicrosoftRedirectUri(req);
+        const { clientId, clientSecret, tenantId: msTenantId } = req.body || {};
+        const url = await onedrive.buildOneDriveConnectUrl({
+            userId: req.user.user_id,
+            email: req.user.email,
+            tenantId: req.user.tenant_id || 'default',
+            redirectUri,
+            clientId,
+            clientSecret,
+            msTenantId
+        });
+        if (!url) {
+            return res.json({
+                success: false,
+                configured: false,
+                redirectUri,
+                error: 'MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET are not configured on the server.'
+            });
+        }
+        res.json({ success: true, configured: true, url, redirectUri });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/onedrive/ensure-target', authenticate, async (req, res) => {
+    try {
+        const target = await ensureOneDriveTargetForUser(req.user.user_id, {
+            targetName: req.body?.target_name,
+            endpoint: req.body?.endpoint,
+            bucket: req.body?.bucket || req.body?.folderId,
+            tenantId: req.body?.tenantId || req.body?.region,
+            accessKey: req.body?.access_key,
+            secretKey: req.body?.secret_key,
+            credentials: req.body?.credentials,
+            allowUpdate: req.user.role === 'admin'
+        });
+        const safeTarget = target ? { ...target, secret_key: '', credentials: '', hasCredentials: Boolean(target.access_key && target.secret_key) } : target;
+        res.json({ success: true, target: safeTarget });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/onedrive/files', authenticate, async (req, res) => {
+    try {
+        const redirectUri = onedrive.resolveMicrosoftRedirectUri(req);
+        const { q = '', folderId = 'root', mimeFilter = 'all', targetId, demo = 'false' } = req.query || {};
+        const target = targetId
+            ? await getTarget(targetId).catch(() => ({}))
+            : (await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'onedrive' LIMIT 1")) || {};
+        const useDemo = String(demo).toLowerCase() === 'true';
+        const files = await onedrive.listFiles(target, {
+            userId: req.user.user_id,
+            redirectUri,
+            q,
+            folderId,
+            mimeFilter,
+            requireLive: !useDemo
+        });
+        res.json({ success: true, mode: useDemo ? 'demo' : 'live', files });
+    } catch (err) {
+        const isAuthErr = /not connected|expired|revoked|permission|denied/i.test(err.message);
+        res.status(isAuthErr ? 400 : 500).json({
+            success: false,
+            needsAuth: isAuthErr,
+            error: err.message
+        });
+    }
+});
+
+app.post('/api/onedrive/analyze-ml', authenticate, async (req, res) => {
+    try {
+        const redirectUri = onedrive.resolveMicrosoftRedirectUri(req);
+        const tenantId = req.user.tenant_id || 'default';
+        const { targetId, fileId, filename, mimeType, files, onlyInvoices = false } = req.body || {};
+        const target = targetId
+            ? await getTarget(targetId).catch(() => ({}))
+            : (await db.get("SELECT * FROM targets WHERE LOWER(provider_type) = 'onedrive' LIMIT 1")) || {};
+
+        const targetFiles = Array.isArray(files) && files.length > 0
+            ? files.slice(0, 5)
+            : (fileId ? [{ id: fileId, name: filename || fileId, mimeType }] : []);
+
+        if (targetFiles.length === 0) {
+            return res.status(400).json({ success: false, error: 'Select at least one OneDrive file to analyze.' });
+        }
+
+        const supportedDocExts = new Set(['.pdf', '.docx', '.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml', '.xml', '.html', '.htm']);
+        const candidates = [];
+        const skipped = [];
+
+        for (const f of targetFiles) {
+            if (f.isFolder || f.mimeType === 'application/vnd.microsoft.folder') continue;
+            const ext = path.extname(f.name || '').toLowerCase();
+            const mime = (f.mimeType || '').toLowerCase();
+            const isSupportedType = supportedDocExts.has(ext) || mime === 'application/pdf' || mime.startsWith('text/');
+            if (!isSupportedType) {
+                skipped.push({ id: f.id, name: f.name, reason: `Unsupported file type (${f.mimeType || ext || 'binary'})` });
+                continue;
+            }
+            if (f.size && Number(f.size) > 10 * 1024 * 1024) {
+                skipped.push({ id: f.id, name: f.name, reason: 'File exceeds 10 MB limit for Document ML' });
+                continue;
+            }
+            try {
+                const dl = await onedrive.downloadFileBuffer(target, f.name || f.id, {
+                    userId: req.user.user_id,
+                    redirectUri,
+                    fileId: f.id,
+                    requireLive: false
+                });
+                const extracted = await gmailScanner.extractTextFromBuffer(
+                    dl.buffer,
+                    dl.filename || f.name || 'onedrive_document.txt',
+                    dl.mimeType || f.mimeType || 'application/octet-stream',
+                    tenantId
+                );
+                if (extracted && extracted.text) {
+                    candidates.push({
+                        id: `onedrive_${f.id || f.name}`,
+                        emailSubject: dl.filename || f.name,
+                        sender: 'OneDrive',
+                        receivedAt: f.lastModified || new Date().toISOString(),
+                        sourceType: 'onedrive',
+                        filename: dl.filename || f.name,
+                        mimeType: dl.mimeType || f.mimeType,
+                        sizeBytes: dl.buffer.length,
+                        text: extracted.text,
+                        chunks: extracted.chunks || []
+                    });
+                }
+            } catch (fileErr) {
+                skipped.push({ id: f.id, name: f.name, reason: fileErr.message });
+            }
+        }
+
+        if (candidates.length === 0) {
+            const firstReason = skipped[0]?.reason || 'No extractable text found in the selected OneDrive file(s).';
             return res.status(400).json({ success: false, error: firstReason, skipped });
         }
 

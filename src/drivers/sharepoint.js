@@ -125,11 +125,18 @@ function initSampleFilesOnDisk() {
 }
 initSampleFilesOnDisk();
 
+function isPlaceholderCred(val) {
+    if (!val || typeof val !== 'string') return true;
+    const trimmed = val.trim();
+    if (!trimmed) return true;
+    return PLACEHOLDER_CREDS.has(trimmed) || /^demo[-_]/i.test(trimmed);
+}
+
 function isConfiguredSecret(val, placeholders = []) {
     if (!val || typeof val !== 'string') return false;
     const trimmed = val.trim();
     if (!trimmed) return false;
-    return !placeholders.includes(trimmed) && !PLACEHOLDER_CREDS.has(trimmed);
+    return !placeholders.includes(trimmed) && !isPlaceholderCred(trimmed);
 }
 
 function isMicrosoftOAuthConfigured() {
@@ -154,18 +161,23 @@ function resolveMicrosoftRedirectUri(req) {
 }
 
 function buildSharePointOAuthState(payload) {
-    return jwt.sign({ purpose: 'sharepoint_connect', ...payload }, SECRET_KEY, { expiresIn: '15m' });
+    return jwt.sign({ purpose: payload?.purpose || 'sharepoint_connect', ...payload }, SECRET_KEY, { expiresIn: '15m' });
 }
 
-function parseSharePointOAuthState(stateToken) {
+function parseMicrosoftOAuthState(stateToken) {
     if (!stateToken || typeof stateToken !== 'string') return null;
     try {
         const decoded = jwt.verify(stateToken, SECRET_KEY);
-        if (decoded && decoded.purpose === 'sharepoint_connect' && decoded.user_id) {
+        if (decoded && (decoded.purpose === 'sharepoint_connect' || decoded.purpose === 'onedrive_connect') && decoded.user_id) {
             return decoded;
         }
     } catch (_) {}
     return null;
+}
+
+function parseSharePointOAuthState(stateToken) {
+    const decoded = parseMicrosoftOAuthState(stateToken);
+    return decoded && decoded.purpose === 'sharepoint_connect' ? decoded : null;
 }
 
 async function upsertMicrosoftConnection({
@@ -256,7 +268,8 @@ async function buildSharePointConnectUrl({
     redirectUri,
     clientId = null,
     clientSecret = null,
-    msTenantId = null
+    msTenantId = null,
+    purpose = 'sharepoint_connect'
 }) {
     let resolvedClientId = clientId && clientId.trim() ? clientId.trim() : null;
     let resolvedClientSecret = clientSecret && clientSecret.trim() ? clientSecret.trim() : null;
@@ -286,7 +299,7 @@ async function buildSharePointConnectUrl({
         return null;
     }
 
-    const state = buildSharePointOAuthState({ user_id: userId, email, tenant_id: tenantId, purpose: 'sharepoint_connect' });
+    const state = buildSharePointOAuthState({ user_id: userId, email, tenant_id: tenantId, purpose });
     const params = new URLSearchParams({
         client_id: resolvedClientId,
         response_type: 'code',
@@ -380,7 +393,7 @@ async function getSharePointClient(target = {}, options = {}) {
     const redirectUri = options.redirectUri || resolveMicrosoftRedirectUri();
 
     // 1. Target-level OAuth refresh token (access_key = clientId, secret_key = clientSecret:refreshToken)
-    if (!PLACEHOLDER_CREDS.has(accessKey) && !PLACEHOLDER_CREDS.has(secretKey) && secretKey.includes(':')) {
+    if (!isPlaceholderCred(accessKey) && !isPlaceholderCred(secretKey) && secretKey.includes(':')) {
         const idx = secretKey.indexOf(':');
         const clientSecret = secretKey.slice(0, idx).trim();
         const refreshToken = secretKey.slice(idx + 1).trim();
@@ -398,7 +411,7 @@ async function getSharePointClient(target = {}, options = {}) {
     }
 
     // 2. Target-level Azure AD App-Only Client Credentials (access_key = clientId, secret_key = clientSecret, region = tenantId)
-    if (!PLACEHOLDER_CREDS.has(accessKey) && !PLACEHOLDER_CREDS.has(secretKey)) {
+    if (!isPlaceholderCred(accessKey) && !isPlaceholderCred(secretKey)) {
         const tenant = (targetTenant && targetTenant.toLowerCase() !== 'common' && targetTenant.toLowerCase() !== 'global')
             ? targetTenant
             : 'organizations';
@@ -539,8 +552,8 @@ async function getSharePointStatusForUser(userId, target = {}, redirectUri) {
     const oauthConfigured = isMicrosoftOAuthConfigured();
     const resolvedRedirect = redirectUri || resolveMicrosoftRedirectUri();
     const conn = userId ? await getMicrosoftConnection(userId) : null;
-    const hasAppCreds = !PLACEHOLDER_CREDS.has(decryptSecret(target?.access_key || '').trim())
-        && !PLACEHOLDER_CREDS.has(decryptSecret(target?.secret_key || '').trim());
+    const hasAppCreds = !isPlaceholderCred(decryptSecret(target?.access_key || ''))
+        && !isPlaceholderCred(decryptSecret(target?.secret_key || ''));
     const connected = Boolean(hasAppCreds || (conn && (conn.refreshToken || conn.accessToken)));
 
     if (!connected) {
@@ -913,10 +926,14 @@ function getCachedFilePath(filename) {
 }
 
 module.exports = {
+    GRAPH_BASE,
     SHAREPOINT_AUTH_SCOPES,
+    PLACEHOLDER_CREDS,
+    isPlaceholderCred,
     CACHE_DIR,
     isMicrosoftOAuthConfigured,
     resolveMicrosoftRedirectUri,
+    parseMicrosoftOAuthState,
     parseSharePointOAuthState,
     upsertMicrosoftConnection,
     getMicrosoftConnection,
@@ -924,6 +941,8 @@ module.exports = {
     exchangeSharePointAuthCode,
     getSharePointClient,
     getSharePointStatusForUser,
+    graphFetch,
+    uploadBufferToDrive,
     listFiles,
     uploadFile,
     uploadStream,

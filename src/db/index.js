@@ -482,6 +482,17 @@ async function initDatabase() {
                         console.log(`🟦 [Control Plane DB] Added default SharePoint target (${spDefault.target_name})`);
                     }
                 }
+                const hasOneDriveTarget = existingTargets.some(r => String(r.provider_type || '').toLowerCase() === 'onedrive');
+                if (!hasOneDriveTarget) {
+                    const odDefault = DEFAULT_TARGETS.find(t => t.provider_type === 'onedrive');
+                    if (odDefault) {
+                        await run(`
+                            INSERT INTO targets (target_id, target_name, provider_type, endpoint, bucket, credentials, access_key, secret_key, region, is_active)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        `, [odDefault.target_id, odDefault.target_name, odDefault.provider_type, odDefault.endpoint, odDefault.bucket, odDefault.credentials, odDefault.access_key, odDefault.secret_key, odDefault.region, odDefault.is_active]);
+                        console.log(`☁️ [Control Plane DB] Added default OneDrive target (${odDefault.target_name})`);
+                    }
+                }
                 // Backfill access_key / secret_key on any existing targets that only stored credentials
                 for (const row of existingTargets) {
                     if (row.credentials && (!row.access_key && !row.secret_key)) {

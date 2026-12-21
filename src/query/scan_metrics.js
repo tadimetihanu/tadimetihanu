@@ -187,7 +187,7 @@ async function _lookupCatalogBytes(db, targetId, physPath) {
     if (!db) return 0;
     try {
         // Strip cloud URI prefix s3://bucket/key or az://bucket/key
-        let cleanKey = physPath.replace(/^(?:s3|r2|az|gdrive|sharepoint):\/\/[^/]+\//i, '').replace(/^\/+/, '');
+        let cleanKey = physPath.replace(/^(?:s3|r2|az|gdrive|sharepoint|onedrive):\/\/[^/]+\//i, '').replace(/^\/+/, '');
         const baseName = path.posix.basename(cleanKey.replace(/\\/g, '/'));
 
         if (/[*?[\]]/.test(cleanKey)) {
@@ -224,7 +224,7 @@ async function _lookupCatalogBytes(db, targetId, physPath) {
 function _getLocalPathBytes(physPath) {
     try {
         const localCandidate = physPath.replace(/\//g, path.sep);
-        if (!/^(?:s3|r2|az|gdrive|sharepoint|https?):\/\//i.test(physPath)) {
+        if (!/^(?:s3|r2|az|gdrive|sharepoint|onedrive|https?):\/\//i.test(physPath)) {
             if (/[*?[\]]/.test(physPath)) {
                 const dirPart = path.dirname(localCandidate);
                 const pattern = path.basename(localCandidate)
@@ -517,7 +517,7 @@ async function computeQueryScanMetrics({ originalSql, executableSql, rows, targe
 
         // Check cache status: if served from local SSD cache or local sample file, no on-demand cloud egress
         const cachedItem = perFileCache.get(physPath) || perFileCache.get(path.posix.basename(physPath));
-        const isLocallyCached = cachedItem ? (cachedItem.cacheHit === true) : (localBytes > 0 && !/^(?:s3|r2|az|gdrive|sharepoint|https?):\/\//i.test(physPath));
+        const isLocallyCached = cachedItem ? (cachedItem.cacheHit === true) : (localBytes > 0 && !/^(?:s3|r2|az|gdrive|sharepoint|onedrive|https?):\/\//i.test(physPath));
 
         if (!isLocallyCached) {
             totalUncachedLogicalBytes += fileLogicalScan;

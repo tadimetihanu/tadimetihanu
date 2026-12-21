@@ -31,6 +31,7 @@ const os = require('os');
 const crypto = require('crypto');
 const gdrive = require('../drivers/gdrive');
 const sharepoint = require('../drivers/sharepoint');
+const onedrive = require('../drivers/onedrive');
 const db = require('../db');
 const logger = require('../utils/logger');
 const { decryptSecret } = require('../utils/crypto');
@@ -722,24 +723,27 @@ async function runQuery(userId, sql, targetId, options = {}) {
             }
 
             // Construct physical URI (prefer real cloud bucket for remote cloud targets; use localSamplePath for local/demo targets or fallback)
-            const isSharePointTarget = (target.provider_type || '').toLowerCase() === 'sharepoint';
-            const isLocalTarget = !isSharePointTarget && (!target.endpoint || target.endpoint.includes('localhost') || target.endpoint.includes('127.0.0.1') || target.provider_type === 'local');
+            const pTypeLower = (target.provider_type || '').toLowerCase();
+            const isMicrosoftDriveTarget = pTypeLower === 'sharepoint' || pTypeLower === 'onedrive';
+            const isLocalTarget = !isMicrosoftDriveTarget && (!target.endpoint || target.endpoint.includes('localhost') || target.endpoint.includes('127.0.0.1') || target.provider_type === 'local');
             const isDirectLocalFile = /^[a-zA-Z]:[/\\]|^\/|^[./\\]/.test(rawMatchedPath) || fs.existsSync(rawMatchedPath);
             let physicalUri;
             if (isDirectLocalFile) {
                 physicalUri = rawMatchedPath.replace(/\\/g, '/');
-            } else if (localSamplePath && !isSharePointTarget && (isLocalTarget || !row)) {
+            } else if (localSamplePath && !isMicrosoftDriveTarget && (isLocalTarget || !row)) {
                 physicalUri = localSamplePath;
             } else {
-                const pType = (target.provider_type || '').toLowerCase();
+                const pType = pTypeLower;
                 const prefix = (pType === 'azure' || pType === 'adls')
                     ? 'az://'
                     : (pType === 'gdrive' || pType === 'googledrive')
                         ? 'gdrive://'
                         : (pType === 'sharepoint')
                             ? 'sharepoint://'
-                            : 's3://';
-                const cleanBkt = _cleanBucketName(target.bucket) || (pType === 'gdrive' || pType === 'googledrive' ? 'root' : pType === 'sharepoint' ? 'Shared Documents' : 'datalake');
+                            : (pType === 'onedrive')
+                                ? 'onedrive://'
+                                : 's3://';
+                const cleanBkt = _cleanBucketName(target.bucket) || (pType === 'gdrive' || pType === 'googledrive' || pType === 'onedrive' ? 'root' : pType === 'sharepoint' ? 'Shared Documents' : 'datalake');
                 physicalUri = prefix + cleanBkt + '/' + logicalName.replace(/^\/+/, '');
             }
 
@@ -809,6 +813,29 @@ async function runQuery(userId, sql, targetId, options = {}) {
                             localCached = targetDest;
                         } catch (err) {
                             console.warn(`[SharePoint Engine] Could not download ${filename} on demand:`, err.message);
+                        }
+                    }
+                    if (localCached && fs.existsSync(localCached)) {
+                        const normalizedPath = localCached.replace(/\\/g, '/');
+                        executableSql = executableSql.split(rawPath).join(normalizedPath);
+                    }
+                }
+            }
+
+            // Handle OneDrive file caching and path transformation
+            if ((target.provider_type || '').toLowerCase() === 'onedrive') {
+                const fileRefMatches = executableSql.match(/['"](onedrive:\/\/[^'"]+|[^'"]+\.(?:parquet|csv|json|orc|tsv|txt))['"]/gi) || [];
+                for (const matchStr of fileRefMatches) {
+                    const rawPath = matchStr.replace(/^['"]|['"]$/g, '');
+                    const filename = path.basename(rawPath);
+                    let localCached = onedrive.getCachedFilePath(filename);
+                    if (!localCached || !fs.existsSync(localCached)) {
+                        const targetDest = path.join(onedrive.CACHE_DIR, filename);
+                        try {
+                            await onedrive.downloadFile(target, filename, targetDest, { userId });
+                            localCached = targetDest;
+                        } catch (err) {
+                            console.warn(`[OneDrive Engine] Could not download ${filename} on demand:`, err.message);
                         }
                     }
                     if (localCached && fs.existsSync(localCached)) {
