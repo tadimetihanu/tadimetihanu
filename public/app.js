@@ -59,6 +59,7 @@ function removeAuthQueryParams() {
 if (_urlParams.has('token')) {
     removeAuthQueryParams();
     clearAuthStorage();
+    void closeWorkspaceShell();
     showOAuthLoginError('session_expired');
 }
 const _oauthExchange = (async () => {
@@ -1182,6 +1183,7 @@ function createStatusContainer() {
 }
 
 window.onload = async () => {
+    sessionStorage.removeItem('ciq_workspace_navigation');
     await _oauthExchange;
     const savedToken = localStorage.getItem('ciq_token');
     const savedUser  = localStorage.getItem('ciq_user');
@@ -3760,6 +3762,7 @@ async function apiFetch(path, options={}) {
         if ((res.status === 401 || (res.status === 403 && data.error === 'Token expired or invalid')) && !path.includes('/api/auth/login')) {
             localStorage.removeItem('ciq_token');
             localStorage.removeItem('ciq_user');
+            await closeWorkspaceShell();
             location.reload();
             return { success: false, error: 'Session expired. Please log in again.' };
         }
@@ -3771,7 +3774,10 @@ async function apiFetch(path, options={}) {
         return { success: false, error: err.message || 'Network error' };
     }
 }
-window.logout = () => { localStorage.clear(); location.reload(); };
+async function closeWorkspaceShell() {
+    try { await fetch('/api/auth/workspace-close', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (_) {}
+}
+window.logout = async () => { localStorage.clear(); await closeWorkspaceShell(); location.reload(); };
 window.closeProfile = () => document.getElementById('profile-modal').style.display = 'none';
 
 window.filterBrowser = (query) => {

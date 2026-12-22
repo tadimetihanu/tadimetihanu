@@ -167,7 +167,7 @@ app.use((req, res, next) => {
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     // Standard secure CSP for production
-    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:;");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; form-action 'self'; base-uri 'self'; frame-ancestors 'none';");
     next();
 });
 
@@ -3406,6 +3406,7 @@ app.post('/api/admin/spark/submit', authenticate, async (req, res) => {
 
 
 
+require('./utils/workspace_shell').configureWorkspaceShell(app, { jwt, secret: SECRET_KEY, authenticate, sameOriginRequest, root: path.join(__dirname, '..') });
 app.use(express.static(path.join(__dirname, '../public')));
 
 // Serve NL2SQL page explicitly
