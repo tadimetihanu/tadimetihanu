@@ -51,7 +51,7 @@ function resolveOAuthRedirectUri(req) {
 }
 
 function buildGmailOAuthState(payload) {
-    return jwt.sign({ purpose: 'gmail_connect', ...payload }, SECRET_KEY, { expiresIn: '15m' });
+    return jwt.sign({ purpose: 'gmail_connect', ...payload, jti: crypto.randomUUID() }, SECRET_KEY, { expiresIn: '15m' });
 }
 
 function parseGmailOAuthState(stateToken) {
@@ -167,25 +167,7 @@ async function getGmailConnection(userId) {
         };
     }
 
-    // Fallback to Google OAuth user row if logged in via Google
-    const userRow = await db.get('SELECT user_id, email, oauth_provider, refresh_token FROM users WHERE user_id = ?', [userId]);
-    if (userRow && userRow.oauth_provider === 'google' && userRow.refresh_token) {
-        const decrypted = decryptSecret(userRow.refresh_token);
-        if (decrypted) {
-            return {
-                userId: userRow.user_id,
-                gmailEmail: userRow.email,
-                accessToken: null,
-                refreshToken: decrypted,
-                scope: GMAIL_READONLY_SCOPE,
-                tokenExpiry: null,
-                clientId: null,
-                clientSecret: null,
-                connectionMode: 'oauth',
-                updatedAt: null
-            };
-        }
-    }
+    // Sign-in identity and optional integration credentials are stored separately.
     return null;
 }
 
@@ -230,14 +212,6 @@ async function exchangeGmailAuthCode({ code, userId, fallbackEmail = null, redir
         connectionMode: 'oauth'
     });
 
-    if (tokens.refresh_token) {
-        try {
-            await db.run('UPDATE users SET refresh_token = ? WHERE user_id = ?', [
-                encryptSecret(tokens.refresh_token),
-                userId
-            ]);
-        } catch (_) {}
-    }
 
     return {
         gmailEmail,

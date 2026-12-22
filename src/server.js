@@ -42,6 +42,7 @@ const { suggestQuery } = require('./query/ai');
 const { handleNl2Sql } = require('./nl2sql');
 const { authenticate, isAdmin, loginLimiter, SECRET_KEY } = require('./middleware/auth');
 const { checkAccess } = require('./middleware/checkAccess');
+const { GOOGLE_LOGIN_SCOPES, MICROSOFT_LOGIN_SCOPES, OAUTH_SESSION_NAME, oauthCookieOptions, safeRequestPath, sameOriginRequest, readIdentity, findOrCreateLoginUser, createLoginHandoffs, rememberIntegrationState, takeIntegrationState } = require('./utils/oauth_login');
 const gmailScanner = require('./services/gmail_invoice_scanner');
 const gdrive = require('./drivers/gdrive');
 const sharepoint = require('./drivers/sharepoint');
@@ -118,34 +119,29 @@ const sessionSecret = (() => {
     }
     return crypto.randomBytes(32).toString('hex');
 })();
-app.use(session({ secret: sessionSecret, resave: false, saveUninitialized: true }));
+const sessionCookie = oauthCookieOptions();
+const loginHandoffs = createLoginHandoffs();
+app.use(session({ name: OAUTH_SESSION_NAME, secret: sessionSecret, resave: false, saveUninitialized: false, cookie: sessionCookie }));
 app.use(passport.initialize());
-app.use(passport.session());
-passport.serializeUser((user, done) => done(null, user));
-passport.deserializeUser((obj, done) => done(null, obj));
 
-// Global request logging middleware
+// Never log query parameters (OAuth codes, state and legacy URL tokens).
 app.use((req, res, next) => {
-    logger.logInfo('NETWORK', `${req.method} ${req.url}`, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    logger.logInfo('NETWORK', `${req.method} ${safeRequestPath(req)}`, { ip: req.ip, userAgent: req.headers['user-agent'] });
     next();
 });
 
-passport.use(new GoogleStrategy({ clientID: process.env.GOOGLE_CLIENT_ID || 'dummy_id', clientSecret: process.env.GOOGLE_CLIENT_SECRET || 'dummy_secret', callbackURL: process.env.GOOGLE_CALLBACK_URL || ((process.env.APP_URL || 'http://localhost:4000').replace(/\/+$/, '') + "/api/auth/google/callback") }, (accessToken, refreshToken, profile, done) => {
+// Sign-in is identity only. Do not attach or persist the provider's access or refresh tokens.
+passport.use(new GoogleStrategy({ clientID: process.env.GOOGLE_CLIENT_ID || 'dummy_id', clientSecret: process.env.GOOGLE_CLIENT_SECRET || 'dummy_secret', callbackURL: gmailScanner.resolveOAuthRedirectUri(), state: true, pkce: 'S256' }, (_accessToken, _refreshToken, profile, done) => {
     profile.oauth_provider = 'google';
-    profile.accessToken = accessToken;
-    profile.refreshToken = refreshToken;
     return done(null, profile);
 }));
-
-passport.use(new MicrosoftStrategy({ clientID: process.env.MICROSOFT_CLIENT_ID || 'dummy_id', clientSecret: process.env.MICROSOFT_CLIENT_SECRET || 'dummy_secret', callbackURL: (process.env.APP_URL || 'http://localhost:4000') + "/api/auth/microsoft/callback", scope: ['user.read', 'offline_access'] }, (accessToken, refreshToken, profile, done) => {
+passport.use(new MicrosoftStrategy({ clientID: process.env.MICROSOFT_CLIENT_ID || 'dummy_id', clientSecret: process.env.MICROSOFT_CLIENT_SECRET || 'dummy_secret', callbackURL: sharepoint.resolveMicrosoftRedirectUri(), scope: MICROSOFT_LOGIN_SCOPES, state: true, pkce: 'S256' }, (_accessToken, _refreshToken, profile, done) => {
     profile.oauth_provider = 'microsoft';
-    profile.accessToken = accessToken;
-    profile.refreshToken = refreshToken;
     return done(null, profile);
 }));
 
 app.use((req, res, next) => {
-    console.log(`📡 [Incoming] ${req.method} ${req.url}`);
+    console.log(`📡 [Incoming] ${req.method} ${safeRequestPath(req)}`);
     next();
 });
 
@@ -168,7 +164,7 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     // Standard secure CSP for production
     res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:;");
@@ -327,76 +323,43 @@ async function ensureOneDriveTargetForUser(userId, options = {}) {
     return target;
 }
 
-async function handleOAuthLogin(profile, res) {
+function saveOAuthSession(req) {
+    return new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+}
+
+async function handleOAuthLogin(profile, req, res) {
     try {
-        const email = profile.emails && profile.emails[0] ? profile.emails[0].value : (profile.userPrincipalName || null);
-        if (!email) return res.redirect('/?error=no_email_provided');
-        let user = await db.get('SELECT * FROM users WHERE oauth_id = ? OR email = ?', [profile.id, email]);
-        if (!user) {
-            const defaultPassword = bcrypt.hashSync(Math.random().toString(36).slice(-8), 10);
-            const encToken = profile.refreshToken ? encrypt(profile.refreshToken) : null;
-            await db.run('INSERT INTO users (user_id, email, password_hash, role, oauth_provider, oauth_id, display_name, refresh_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-              [profile.id, email, defaultPassword, 'user', profile.oauth_provider, profile.id, profile.displayName || email, encToken]);
-            user = { user_id: profile.id, email, role: 'user' };
-        } else {
-            const encToken = profile.refreshToken ? encrypt(profile.refreshToken) : (user.refresh_token || null);
-            await db.run('UPDATE users SET refresh_token = ?, oauth_id = ?, oauth_provider = ?, display_name = ? WHERE email = ?',
-              [encToken, profile.id || user.oauth_id, profile.oauth_provider || user.oauth_provider, profile.displayName || user.display_name || email, email]);
-            user.role = user.role || 'user';
-        }
-        if (profile.oauth_provider === 'google' && (profile.accessToken || profile.refreshToken)) {
-            try {
-                await gmailScanner.upsertGmailConnection({
-                    userId: user.user_id,
-                    gmailEmail: email,
-                    accessToken: profile.accessToken || null,
-                    refreshToken: profile.refreshToken || null,
-                    scope: gmailScanner.GOOGLE_AUTH_SCOPES.join(' '),
-                    connectionMode: 'oauth'
-                });
-                await ensureGoogleDriveTargetForUser(user.user_id);
-            } catch (gmailConnErr) {
-                console.warn('[Auth] Gmail connection sync warning:', gmailConnErr.message);
-            }
-        }
-        if (profile.oauth_provider === 'microsoft' && (profile.accessToken || profile.refreshToken)) {
-            try {
-                await sharepoint.upsertMicrosoftConnection({
-                    userId: user.user_id,
-                    msEmail: email,
-                    accessToken: profile.accessToken || null,
-                    refreshToken: profile.refreshToken || null,
-                    connectionMode: 'oauth'
-                });
-                await ensureSharePointTargetForUser(user.user_id);
-                await ensureOneDriveTargetForUser(user.user_id);
-            } catch (msConnErr) {
-                console.warn('[Auth] SharePoint/OneDrive connection sync warning:', msConnErr.message);
-            }
-        }
-        const token = jwt.sign({ user_id: user.user_id, email: user.email, role: user.role }, SECRET_KEY, { expiresIn: '2h' });
-        res.redirect(`/?token=${token}`);
+        const identity = readIdentity(profile);
+        const user = await findOrCreateLoginUser(db, bcrypt, identity);
+        await new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
+        req.session.loginTicket = loginHandoffs.issue(req.sessionID, user);
+        await saveOAuthSession(req);
+        return res.redirect('/?oauth=complete');
     } catch (err) {
-        console.error(`[Auth] OAuth Error:`, err);
-        res.redirect('/?error=oauth_failed');
+        const safeError = ['invalid_oauth_identity', 'unverified_email', 'account_link_required'].includes(err.message) ? err.message : 'oauth_failed';
+        console.warn('[Auth] OAuth sign-in could not complete:', safeError);
+        return res.redirect(`/?error=${safeError}`);
     }
 }
 
+// Exchange only this browser's short-lived, single-use handoff for the existing API JWT.
+app.post('/api/auth/session', (req, res) => {
+    if (!sameOriginRequest(req)) return res.status(403).json({ success: false, error: 'Invalid origin' });
+    const ticket = req.session?.loginTicket;
+    const user = ticket ? loginHandoffs.take(req.sessionID, ticket) : null;
+    if (!user) return res.status(401).json({ success: false, error: 'Sign-in session expired. Please sign in again.' });
+    req.session.destroy(err => {
+        if (err) return res.status(500).json({ success: false, error: 'Sign-in session could not be completed' });
+        const { maxAge, ...clearOptions } = sessionCookie;
+        res.clearCookie(OAUTH_SESSION_NAME, clearOptions);
+        const token = jwt.sign({ user_id: user.user_id, email: user.email, role: user.role }, SECRET_KEY, { expiresIn: '2h' });
+        res.json({ success: true, token, user: { id: user.user_id, email: user.email, role: user.role } });
+    });
+});
+
 app.get('/api/auth/google', (req, res, next) => {
-    if (!gmailScanner.isGoogleOAuthConfigured()) {
-        const allowMock = process.env.NODE_ENV !== 'production' && !/^https:\/\//i.test(process.env.APP_URL || '');
-        if (!allowMock) {
-            return res.redirect('/?error=google_sso_not_configured');
-        }
-        console.log('⚠️ [Auth] Using Mock Google Login (No Client ID provided)');
-        return handleOAuthLogin({ id: 'mock-google-123', emails: [{ value: 'mock_google_user@example.com' }], displayName: 'Mock Google User', oauth_provider: 'google' }, res);
-    }
-    passport.authenticate('google', {
-        scope: gmailScanner.GOOGLE_AUTH_SCOPES,
-        accessType: 'offline',
-        prompt: 'select_account consent',
-        includeGrantedScopes: true
-    })(req, res, next);
+    if (!gmailScanner.isGoogleOAuthConfigured()) return res.redirect('/?error=google_sso_not_configured');
+    passport.authenticate('google', { scope: GOOGLE_LOGIN_SCOPES, prompt: 'select_account', session: false })(req, res, next);
 });
 app.get('/api/auth/google/callback', async (req, res, next) => {
     const gmailState = gmailScanner.parseGmailOAuthState(req.query.state);
@@ -404,8 +367,10 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
         const isDriveFlow = gmailState.purpose === 'gdrive_connect';
         const errParam = isDriveFlow ? 'gdrive_error' : 'gmail_error';
         const okParam = isDriveFlow ? 'gdrive_connected=1' : 'gmail_connected=1';
+        if (!takeIntegrationState(req.session, gmailState.purpose, req.query.state)) return res.redirect(`/?${errParam}=invalid_oauth_state`);
+        await saveOAuthSession(req);
         if (req.query.error) {
-            return res.redirect(`/?${errParam}=${encodeURIComponent(req.query.error)}`);
+            return res.redirect(`/?${errParam}=authorization_denied`);
         }
         if (!req.query.code) {
             return res.redirect(`/?${errParam}=missing_authorization_code`);
@@ -418,32 +383,25 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
                 fallbackEmail: gmailState.email,
                 redirectUri
             });
-            await ensureGoogleDriveTargetForUser(gmailState.user_id).catch(() => {});
+            if (isDriveFlow) await ensureGoogleDriveTargetForUser(gmailState.user_id).catch(() => {});
             return res.redirect(`/?${okParam}`);
         } catch (err) {
             console.error('[Google OAuth Callback Error]', err.message);
-            return res.redirect(`/?${errParam}=${encodeURIComponent(err.message)}`);
+            return res.redirect(`/?${errParam}=connection_failed`);
         }
     }
     if (req.query.error) {
-        return res.redirect(`/?error=${encodeURIComponent(req.query.error)}`);
+        return res.redirect(`/?error=authorization_denied`);
     }
     if (!req.query.code) {
         return res.redirect('/?error=missing_oauth_code');
     }
-    return passport.authenticate('google', { failureRedirect: '/?error=auth_failed' })(req, res, () => handleOAuthLogin(req.user, res));
+    return passport.authenticate('google', { failureRedirect: '/?error=auth_failed', session: false })(req, res, () => handleOAuthLogin(req.user, req, res));
 });
 
 app.get('/api/auth/microsoft', (req, res, next) => {
-    if (!process.env.MICROSOFT_CLIENT_ID || process.env.MICROSOFT_CLIENT_ID === 'your_microsoft_client_id_here' || process.env.MICROSOFT_CLIENT_ID === 'dummy_id') {
-        const allowMock = process.env.NODE_ENV !== 'production' && !/^https:\/\//i.test(process.env.APP_URL || '');
-        if (!allowMock) {
-            return res.redirect('/?error=microsoft_sso_not_configured');
-        }
-        console.log('⚠️ [Auth] Using Mock Microsoft Login (No Client ID provided)');
-        return handleOAuthLogin({ id: 'mock-ms-456', userPrincipalName: 'mock_ms_user@example.com', displayName: 'Mock Microsoft User', oauth_provider: 'microsoft' }, res);
-    }
-    passport.authenticate('microsoft', { prompt: 'select_account' })(req, res, next);
+    if (!sharepoint.isMicrosoftOAuthConfigured()) return res.redirect('/?error=microsoft_sso_not_configured');
+    passport.authenticate('microsoft', { scope: MICROSOFT_LOGIN_SCOPES, prompt: 'select_account', session: false })(req, res, next);
 });
 app.get('/api/auth/microsoft/callback', async (req, res, next) => {
     const msState = sharepoint.parseMicrosoftOAuthState(req.query.state);
@@ -451,8 +409,10 @@ app.get('/api/auth/microsoft/callback', async (req, res, next) => {
         const isOneDriveFlow = msState.purpose === 'onedrive_connect';
         const errParam = isOneDriveFlow ? 'onedrive_error' : 'sharepoint_error';
         const okParam = isOneDriveFlow ? 'onedrive_connected=1' : 'sharepoint_connected=1';
+        if (!takeIntegrationState(req.session, msState.purpose, req.query.state)) return res.redirect(`/?${errParam}=invalid_oauth_state`);
+        await saveOAuthSession(req);
         if (req.query.error) {
-            return res.redirect(`/?${errParam}=${encodeURIComponent(req.query.error_description || req.query.error)}`);
+            return res.redirect(`/?${errParam}=authorization_denied`);
         }
         if (!req.query.code) {
             return res.redirect(`/?${errParam}=missing_authorization_code`);
@@ -473,10 +433,12 @@ app.get('/api/auth/microsoft/callback', async (req, res, next) => {
             return res.redirect(`/?${okParam}`);
         } catch (err) {
             console.error(`[Microsoft ${isOneDriveFlow ? 'OneDrive' : 'SharePoint'} Callback Error]`, err.message);
-            return res.redirect(`/?${errParam}=${encodeURIComponent(err.message)}`);
+            return res.redirect(`/?${errParam}=connection_failed`);
         }
     }
-    return passport.authenticate('microsoft', { failureRedirect: '/?error=auth_failed' })(req, res, () => handleOAuthLogin(req.user, res));
+    if (req.query.error) return res.redirect('/?error=authorization_denied');
+    if (!req.query.code) return res.redirect('/?error=missing_oauth_code');
+    return passport.authenticate('microsoft', { failureRedirect: '/?error=auth_failed', session: false })(req, res, () => handleOAuthLogin(req.user, req, res));
 });
 
 // ── Health Check & Legal Pages ───────────────────────────────
@@ -486,12 +448,12 @@ app.get('/privacy', (req, res) => {
     res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Privacy Policy | CloudObjectIQ</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1e293b;">
 <h1>CloudObjectIQ Privacy Policy</h1>
 <p><strong>Effective Date:</strong> December 17, 2026</p>
-<p>CloudObjectIQ is operated by Datainseek Technologies at <code>https://app.cloudobjectiq.com</code>. This Privacy Policy explains how we collect, use, store, and protect information when you use CloudObjectIQ.</p>
+<p>CloudObjectIQ is operated by Datainseek Technologies Pvt Ltd at <code>https://app.cloudobjectiq.com</code>. This Privacy Policy explains how we collect, use, store, and protect information when you use CloudObjectIQ.</p>
 <h2>1. Information We Collect</h2>
 <ul>
-  <li><strong>Account Information:</strong> Email address, display name, and authentication metadata when you sign in via password, Google SSO, or Microsoft SSO.</li>
+  <li><strong>Account Information:</strong> Email address, display name, and authentication metadata when you sign in via password, Google SSO, or Microsoft SSO. Basic sign-in uses identity information only.</li>
   <li><strong>Cloud Storage &amp; Database Configurations:</strong> Bucket names, endpoints, and encrypted access credentials you configure to query your object storage.</li>
-  <li><strong>Google Workspace Data (Optional Integrations):</strong> Only when you explicitly connect Google Drive or Gmail (read-only), we access file metadata/contents you select or email invoice metadata needed to perform the requested scan.</li>
+  <li><strong>Google Workspace Data (Optional Integrations):</strong> Sign-in does not connect Gmail or Google Drive. Only after you separately authorize the optional Google integrations can CloudObjectIQ access Gmail in read-only mode or use the Google Drive permissions required to browse, query, upload, and manage files you select. Microsoft OneDrive and SharePoint also require separate authorization. The provider consent screen lists the permissions requested.</li>
   <li><strong>Query Telemetry:</strong> SQL execution metadata (predicted vs. actual bytes scanned, execution latency, and error diagnostics) used to display cost estimates.</li>
 </ul>
 <h2>2. How We Use Information &amp; Google API Limited Use</h2>
@@ -501,7 +463,7 @@ app.get('/privacy', (req, res) => {
 <h2>4. Retention, Revocation &amp; Deletion</h2>
 <p>You may disconnect Google Drive/Gmail access, remove configured storage targets, or delete scanned invoice records at any time from within the application or via your Google Account permissions page. To request full account deletion, email <code>admin@cloudobjectiq.com</code>.</p>
 <h2>5. Contact</h2>
-<p>Datainseek Technologies &mdash; <a href="mailto:admin@cloudobjectiq.com">admin@cloudobjectiq.com</a></p>
+<p>Datainseek Technologies Pvt Ltd &mdash; <a href="mailto:admin@cloudobjectiq.com">admin@cloudobjectiq.com</a></p>
 <p><a href="/">Back to CloudObjectIQ</a></p>
 </body></html>`);
 });
@@ -510,7 +472,7 @@ app.get('/terms', (req, res) => {
     res.type('html').send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Terms of Service | CloudObjectIQ</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1e293b;">
 <h1>CloudObjectIQ Terms of Service</h1>
 <p><strong>Effective Date:</strong> December 17, 2026</p>
-<p>These Terms of Service govern your access to and use of CloudObjectIQ (<code>https://app.cloudobjectiq.com</code>), operated by Datainseek Technologies (&ldquo;we&rdquo;, &ldquo;us&rdquo;). By creating an account or accessing the service, you agree to these Terms.</p>
+<p>These Terms of Service govern your access to and use of CloudObjectIQ (<code>https://app.cloudobjectiq.com</code>), operated by Datainseek Technologies Pvt Ltd (&ldquo;we&rdquo;, &ldquo;us&rdquo;). By creating an account or accessing the service, you agree to these Terms.</p>
 <h2>1. Eligibility &amp; Authorized Use</h2>
 <p>You may use CloudObjectIQ only for lawful business or evaluation purposes and only with storage buckets, databases, and Google/Microsoft accounts that you own or are authorized by your organization to access.</p>
 <h2>2. Account &amp; Credential Responsibilities</h2>
@@ -1786,6 +1748,8 @@ app.post('/api/gmail/oauth/url', authenticate, async (req, res) => {
                 error: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server. Enter your Google OAuth Client ID & Secret below or run Demo Inbox Scan.'
             });
         }
+        rememberIntegrationState(req.session, 'gmail_connect', url);
+        await saveOAuthSession(req);
         res.json({ success: true, configured: true, url, redirectUri });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -1904,6 +1868,8 @@ app.post('/api/gdrive/oauth/url', authenticate, async (req, res) => {
                 error: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server.'
             });
         }
+        rememberIntegrationState(req.session, 'gdrive_connect', url);
+        await saveOAuthSession(req);
         res.json({ success: true, configured: true, url, redirectUri });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -2113,6 +2079,8 @@ app.post('/api/sharepoint/oauth/url', authenticate, async (req, res) => {
                 error: 'MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET are not configured on the server.'
             });
         }
+        rememberIntegrationState(req.session, 'sharepoint_connect', url);
+        await saveOAuthSession(req);
         res.json({ success: true, configured: true, url, redirectUri });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -2285,6 +2253,8 @@ app.post('/api/onedrive/oauth/url', authenticate, async (req, res) => {
                 error: 'MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET are not configured on the server.'
             });
         }
+        rememberIntegrationState(req.session, 'onedrive_connect', url);
+        await saveOAuthSession(req);
         res.json({ success: true, configured: true, url, redirectUri });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });

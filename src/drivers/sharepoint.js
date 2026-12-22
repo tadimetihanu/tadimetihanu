@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const crypto = require('node:crypto');
 const db = require('../db');
 const { encryptSecret, decryptSecret } = require('../utils/crypto');
 const { SECRET_KEY } = require('../middleware/auth');
@@ -161,7 +162,7 @@ function resolveMicrosoftRedirectUri(req) {
 }
 
 function buildSharePointOAuthState(payload) {
-    return jwt.sign({ purpose: payload?.purpose || 'sharepoint_connect', ...payload }, SECRET_KEY, { expiresIn: '15m' });
+    return jwt.sign({ purpose: payload?.purpose || 'sharepoint_connect', ...payload, jti: crypto.randomUUID() }, SECRET_KEY, { expiresIn: '15m' });
 }
 
 function parseMicrosoftOAuthState(stateToken) {
@@ -240,24 +241,7 @@ async function getMicrosoftConnection(userId) {
         };
     }
 
-    const userRow = await db.get('SELECT user_id, email, oauth_provider, refresh_token FROM users WHERE user_id = ?', [userId]);
-    if (userRow && userRow.oauth_provider === 'microsoft' && userRow.refresh_token) {
-        const decrypted = decryptSecret(userRow.refresh_token);
-        if (decrypted) {
-            return {
-                userId: userRow.user_id,
-                msEmail: userRow.email,
-                accessToken: null,
-                refreshToken: decrypted,
-                scope: SHAREPOINT_AUTH_SCOPES.join(' '),
-                tokenExpiry: null,
-                clientId: null,
-                clientSecret: null,
-                tenantId: process.env.MICROSOFT_TENANT_ID || 'common',
-                connectionMode: 'oauth'
-            };
-        }
-    }
+    // No fallback to identity-provider sign-in tokens; integrations require separate consent.
     return null;
 }
 

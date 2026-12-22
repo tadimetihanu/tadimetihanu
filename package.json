@@ -13,7 +13,8 @@
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:report": "playwright show-report",
     "demo:record": "node scripts/record_demo.js",
-    "demo:record:headed": "node scripts/record_demo.js --headed"
+    "demo:record:headed": "node scripts/record_demo.js --headed",
+    "test:security": "node --test tests/security/*.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1010.0",

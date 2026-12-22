@@ -28,12 +28,12 @@ const SECRET_KEY = resolveJwtSecret();
 
 function authenticate(req, res, next) {
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
+    const token = typeof authHeader === 'string' && /^Bearer\s+\S+$/i.test(authHeader) ? authHeader.split(/\s+/)[1] : null;
 
     if (!token) return res.status(401).json({ error: 'Authentication required' });
 
-    jwt.verify(token, SECRET_KEY, (err, decoded) => {
-        if (err) return res.status(401).json({ error: 'Token expired or invalid' });
+    jwt.verify(token, SECRET_KEY, { algorithms: ['HS256'] }, (err, decoded) => {
+        if (err || !decoded || decoded.purpose || typeof decoded.user_id !== 'string' || typeof decoded.email !== 'string' || typeof decoded.role !== 'string' || !decoded.role) return res.status(401).json({ error: 'Token expired or invalid' });
         
         req.user = decoded;
         next();

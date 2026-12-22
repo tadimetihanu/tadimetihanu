@@ -35,17 +35,53 @@
 
 // --- OAuth Interceptor ---
 const _urlParams = new URLSearchParams(window.location.search);
-if (_urlParams.get('token')) {
-    localStorage.setItem('ciq_token', _urlParams.get('token'));
-    fetch('/api/auth/me', { headers: { 'Authorization': `Bearer ${_urlParams.get('token')}` } })
-        .then(r => r.json())
-        .then(d => {
-            if (d.success) localStorage.setItem('ciq_user', JSON.stringify(d.user));
-            window.location.href = '/';
-        });
+function clearAuthStorage() {
+    localStorage.removeItem('ciq_token');
+    localStorage.removeItem('ciq_user');
 }
-if (_urlParams.get('error')) {
-    setTimeout(() => alert('OAuth Login Failed: ' + _urlParams.get('error').replace(/_/g, ' ')), 500);
+function showOAuthLoginError(code) {
+    const known = {
+        account_link_required: 'This account is already registered. Sign in using your original method or contact your workspace administrator.',
+        unverified_email: 'Your identity provider did not confirm a verified email address.',
+        google_sso_not_configured: 'Google sign-in is not currently configured.',
+        microsoft_sso_not_configured: 'Microsoft sign-in is not currently configured.',
+        session_expired: 'Sign-in could not be completed. Please sign in again.'
+    };
+    const message = Object.hasOwn(known, code) ? known[code] : 'Sign-in failed. Please try again.';
+    window.addEventListener('load', () => { const el = document.getElementById('login-error'); if (el) { el.textContent = message; el.style.display = 'block'; } }, { once: true });
+}
+function removeAuthQueryParams() {
+    const clean = new URL(window.location.href);
+    for (const key of ['token', 'oauth', 'error']) clean.searchParams.delete(key);
+    window.history.replaceState({}, document.title, clean.pathname + clean.search + clean.hash);
+}
+// Never accept an access token from the URL, including legacy links.
+if (_urlParams.has('token')) {
+    removeAuthQueryParams();
+    clearAuthStorage();
+    showOAuthLoginError('session_expired');
+}
+const _oauthExchange = (async () => {
+    if (_urlParams.get('oauth') !== 'complete' || _urlParams.has('token')) return;
+    removeAuthQueryParams();
+    clearAuthStorage();
+    try {
+        const response = await fetch('/api/auth/session', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const data = await response.json();
+        if (!response.ok || !data.success || !data.token || !data.user) throw new Error('session_expired');
+        localStorage.setItem('ciq_token', data.token);
+        localStorage.setItem('ciq_user', JSON.stringify(data.user));
+    } catch (_) {
+        clearAuthStorage();
+        // If the page has already loaded, update the visible login error directly.
+        const el = document.getElementById('login-error');
+        if (el) { el.textContent = 'Sign-in could not be completed. Please sign in again.'; el.style.display = 'block'; }
+        else showOAuthLoginError('session_expired');
+    }
+})();
+if (_urlParams.has('error')) {
+    removeAuthQueryParams();
+    showOAuthLoginError(_urlParams.get('error'));
 }
 if (_urlParams.get('gmail_connected') === '1') {
     window.history.replaceState({}, document.title, window.location.pathname);
@@ -1127,7 +1163,7 @@ window.showStatus = (msg, type = 'info') => {
         align-items: center;
         gap: 15px;
     `;
-    el.innerHTML = `<span>${type === 'success' ? '✅' : type === 'error' ? '❌' : 'ℹ️'} ${msg}</span>`;
+    el.textContent = `${type === 'success' ? '✅' : type === 'error' ? '❌' : 'ℹ️'} ${String(msg)}`;
     container.appendChild(el);
     setTimeout(() => {
         el.style.opacity = '0';
@@ -1145,7 +1181,8 @@ function createStatusContainer() {
     return div;
 }
 
-window.onload = () => {
+window.onload = async () => {
+    await _oauthExchange;
     const savedToken = localStorage.getItem('ciq_token');
     const savedUser  = localStorage.getItem('ciq_user');
 
