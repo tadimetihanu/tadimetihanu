@@ -216,5 +216,71 @@ class TestDocumentAPIEndpoints(unittest.TestCase):
         self.assertEqual(body["filename"], "note.txt")
         self.assertIn("EBITDA", body["text"])
 
+    def test_extract_text_zip_archive_and_endpoint(self):
+        """Verifies .zip extraction (mixed docs, skipped unsupported/metadata, errors) and FastAPI upload route."""
+        import io
+        import zipfile
+        from fastapi.testclient import TestClient
+        from ml_service.app import app
+        from ml_service.document_intelligence.extractor import extract_text_from_bytes
+
+        # 1. Mixed archive with nested folder, DOCX, plain text, unsupported file, macOS metadata, and nested zip
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>Vendor Contract Clause</w:t></w:r></w:p></w:body>'
+            '</w:document>'
+        )
+        inner_docx = io.BytesIO()
+        with zipfile.ZipFile(inner_docx, "w") as dzf:
+            dzf.writestr("word/document.xml", doc_xml)
+
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w") as zf:
+            zf.writestr("docs/invoice.txt", "INVOICE #INV-7701\nTotal: $1,250.00")
+            zf.writestr("docs/contract.docx", inner_docx.getvalue())
+            zf.writestr("notes/empty.md", "   \n  ")
+            zf.writestr("assets/logo.png", b"\x89PNG\r\n\x1a\n\x00\x00")
+            zf.writestr("__MACOSX/._invoice.txt", b"mac metadata")
+            zf.writestr(".DS_Store", b"ds store")
+            zf.writestr("nested.zip", b"PK\x03\x04dummy")
+            zf.writestr("../escape.txt", "should be ignored")
+
+        res = extract_text_from_bytes("bundle.zip", zip_buf.getvalue())
+        self.assertTrue(res["success"])
+        self.assertEqual(res["extension"], ".zip")
+        self.assertEqual(res["page_count"], 2)
+        self.assertIn("docs/contract.docx", res["text"])
+        self.assertIn("Vendor Contract Clause", res["text"])
+        self.assertIn("docs/invoice.txt", res["text"])
+        self.assertIn("INV-7701", res["text"])
+        self.assertNotIn("should be ignored", res["text"])
+        self.assertNotIn("mac metadata", res["text"])
+
+        # 2. Corrupt zip raises ValueError
+        with self.assertRaises(ValueError):
+            extract_text_from_bytes("corrupt.zip", b"not a zip file")
+
+        # 3. Archive with no supported files raises ValueError
+        empty_zip_buf = io.BytesIO()
+        with zipfile.ZipFile(empty_zip_buf, "w") as zf:
+            zf.writestr("photo.jpg", b"\xff\xd8\xff\xe0")
+        with self.assertRaises(ValueError):
+            extract_text_from_bytes("images_only.zip", empty_zip_buf.getvalue())
+
+        # 4. FastAPI endpoint accepts .zip multipart upload
+        client = TestClient(app)
+        resp = client.post(
+            "/api/ml/document/extract-text",
+            headers={"X-API-Key": ML_SERVICE_API_KEY, "X-Tenant-ID": "tenant_zip_1"},
+            files={"file": ("bundle.zip", zip_buf.getvalue(), "application/zip")}
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["extension"], ".zip")
+        self.assertEqual(body["tenant_id"], "tenant_zip_1")
+        self.assertIn("INV-7701", body["text"])
+
 if __name__ == "__main__":
     unittest.main()

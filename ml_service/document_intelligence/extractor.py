@@ -1,5 +1,6 @@
 import io
 import os
+import posixpath
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import Dict, Any, List
@@ -7,7 +8,12 @@ from typing import Dict, Any, List
 PLAIN_TEXT_EXTENSIONS = {
     ".txt", ".md", ".csv", ".tsv", ".json", ".log", ".yaml", ".yml", ".xml", ".html", ".htm"
 }
-SUPPORTED_EXTENSIONS = PLAIN_TEXT_EXTENSIONS | {".pdf", ".docx"}
+INNER_SUPPORTED_EXTENSIONS = PLAIN_TEXT_EXTENSIONS | {".pdf", ".docx"}
+SUPPORTED_EXTENSIONS = INNER_SUPPORTED_EXTENSIONS | {".zip"}
+
+MAX_ZIP_FILES = 50
+MAX_ZIP_ENTRY_BYTES = 10 * 1024 * 1024  # 10 MB per extracted member
+MAX_ZIP_UNCOMPRESSED_BYTES = 25 * 1024 * 1024  # 25 MB total extracted bytes per archive
 
 
 def _decode_text_bytes(content: bytes) -> str:
@@ -92,11 +98,118 @@ def _extract_docx_text(content: bytes) -> str:
     return text
 
 
+def _extract_zip_chunks(content: bytes) -> List[Dict[str, Any]]:
+    """Extract text chunks from supported document files inside a .zip archive."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(content))
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Invalid ZIP file: {exc}")
+
+    all_chunks: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    extracted_files = 0
+    total_bytes = 0
+    next_page = 1
+
+    with zf:
+        infos = sorted(zf.infolist(), key=lambda i: i.filename.lower())
+        for info in infos:
+            if extracted_files >= MAX_ZIP_FILES:
+                break
+            raw_name = info.filename.replace("\\", "/")
+            if info.is_dir() or raw_name.endswith("/"):
+                continue
+
+            # Reject path traversal and absolute paths
+            if raw_name.startswith("/") or (len(raw_name) >= 2 and raw_name[1] == ":"):
+                continue
+            normalized = posixpath.normpath(raw_name)
+            parts = normalized.split("/")
+            if not normalized or normalized == "." or ".." in parts:
+                continue
+
+            basename = parts[-1]
+            if "__MACOSX" in parts or basename == ".DS_Store" or basename.startswith("._"):
+                continue
+
+            entry_ext = os.path.splitext(basename)[1].lower()
+            if entry_ext not in INNER_SUPPORTED_EXTENSIONS:
+                continue
+
+            if info.flag_bits & 0x1:
+                errors.append(f"{normalized}: encrypted entries are not supported")
+                continue
+
+            remaining = MAX_ZIP_UNCOMPRESSED_BYTES - total_bytes
+            if remaining <= 0:
+                break
+
+            read_limit = min(MAX_ZIP_ENTRY_BYTES, remaining)
+            try:
+                with zf.open(info, "r") as member_fp:
+                    entry_bytes = member_fp.read(read_limit + 1)
+            except (RuntimeError, zipfile.BadZipFile, OSError) as exc:
+                errors.append(f"{normalized}: {exc}")
+                continue
+
+            if len(entry_bytes) > MAX_ZIP_ENTRY_BYTES:
+                errors.append(
+                    f"{normalized}: exceeds per-file size limit ({MAX_ZIP_ENTRY_BYTES // (1024 * 1024)} MB)"
+                )
+                continue
+            if len(entry_bytes) > remaining:
+                if extracted_files > 0:
+                    break
+                errors.append(
+                    f"{normalized}: exceeds archive extraction limit ({MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB)"
+                )
+                continue
+
+            try:
+                entry_res = extract_text_from_bytes(basename, entry_bytes)
+            except ValueError as exc:
+                errors.append(f"{normalized}: {exc}")
+                continue
+
+            total_bytes += len(entry_bytes)
+            extracted_files += 1
+            entry_chunks = entry_res.get("chunks") or []
+            multi_page = len(entry_chunks) > 1
+            for chunk in entry_chunks:
+                chunk_text = (chunk.get("text") or "").replace("\x00", "").strip()
+                if not chunk_text:
+                    continue
+                header = (
+                    f"=== {normalized} (page {chunk.get('page_number', 1)}) ==="
+                    if multi_page
+                    else f"=== {normalized} ==="
+                )
+                all_chunks.append({
+                    "chunk_id": f"doc_{extracted_files}_{chunk.get('chunk_id', 'page_1')}",
+                    "page_number": next_page,
+                    "text": f"{header}\n{chunk_text}",
+                })
+                next_page += 1
+
+    if not all_chunks:
+        if errors:
+            raise ValueError(
+                f"No extractable documents found in ZIP archive ({'; '.join(errors[:3])})."
+            )
+        raise ValueError(
+            "No supported documents found in ZIP archive. "
+            f"Supported inner types: {', '.join(sorted(INNER_SUPPORTED_EXTENSIONS))}"
+        )
+
+    return all_chunks
+
+
 def extract_text_from_bytes(filename: str, content: bytes) -> Dict[str, Any]:
     """
     Extract plain text and page chunks from an uploaded document buffer.
 
-    Supports PDF, DOCX, and UTF-8/plain-text formats (.txt, .md, .csv, .json, .log, .yaml, .xml).
+    Supports PDF, DOCX, ZIP archives of supported documents, and UTF-8/plain-text formats
+    (.txt, .md, .csv, .tsv, .json, .log, .yaml, .yml, .xml, .html, .htm).
     """
     if not content:
         raise ValueError("Uploaded file is empty.")
@@ -105,6 +218,7 @@ def extract_text_from_bytes(filename: str, content: bytes) -> Dict[str, Any]:
     ext = os.path.splitext(safe_name)[1].lower()
     is_pdf = ext == ".pdf" or content.startswith(b"%PDF")
     is_docx = ext == ".docx"
+    is_zip = ext == ".zip"
 
     chunks: List[Dict[str, Any]] = []
 
@@ -115,6 +229,9 @@ def extract_text_from_bytes(filename: str, content: bytes) -> Dict[str, Any]:
     elif is_docx:
         text = _extract_docx_text(content)
         chunks = [{"chunk_id": "page_1", "page_number": 1, "text": text}]
+    elif is_zip:
+        chunks = _extract_zip_chunks(content)
+        text = "\n\n".join(c["text"] for c in chunks).strip()
     elif ext in PLAIN_TEXT_EXTENSIONS or ext == "":
         if b"\x00" in content[:4096]:
             raise ValueError(f"Unsupported binary file format '{ext or 'unknown'}'.")

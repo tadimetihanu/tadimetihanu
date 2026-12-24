@@ -1950,11 +1950,11 @@
                             <span style="font-size:1.25rem; background:#e0e7ff; color:#4338ca; width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">📄</span>
                             <div>
                                 <div style="font-size:0.78rem; font-weight:700; color:#1e293b;">Upload a Document to Test with ML</div>
-                                <div id="doc-ml-upload-status" style="font-size:0.7rem; color:#64748b;">Drag & drop or browse (.pdf, .docx, .txt, .md, .csv, .json, .log) — auto-fills Classification, NER, Summarization & Similarity.</div>
+                                <div id="doc-ml-upload-status" style="font-size:0.7rem; color:#64748b;">Drag & drop or browse (.pdf, .docx, .zip, .txt, .md, .csv, .json, .log, .html) — auto-fills Classification, NER, Summarization & Similarity.</div>
                             </div>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <input type="file" id="doc-ml-file-input" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml" style="display:none;" onchange="window.uploadDocMlFile(this.files[0])">
+                            <input type="file" id="doc-ml-file-input" accept=".pdf,.docx,.zip,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml,.html,.htm" style="display:none;" onchange="window.uploadDocMlFile(this.files[0])">
                             <button type="button" class="btn btn-secondary" id="doc-ml-upload-btn" onclick="document.getElementById('doc-ml-file-input').click()" style="font-size:0.73rem; font-weight:700; padding:6px 12px; border:1px solid #c7d2fe; background:#eef2ff; color:#4338ca; border-radius:6px; cursor:pointer;">📤 Upload Document</button>
                             <button type="button" class="btn btn-primary" id="doc-ml-run-active-btn" onclick="window.runActiveDocMlTab()" style="display:none; font-size:0.73rem; font-weight:700; padding:6px 12px; background:#059669; border-color:#059669; color:white; border-radius:6px; cursor:pointer;">⚡ Run Active Tab</button>
                             <button type="button" class="btn btn-secondary" id="doc-ml-clear-upload-btn" onclick="window.clearUploadedDocMlFile()" style="display:none; font-size:0.72rem; padding:6px 10px; border-radius:6px; cursor:pointer;">✕ Clear</button>
@@ -2060,7 +2060,7 @@ Tax ID: 12-3456789</textarea>
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                                     <label style="font-size:0.75rem; font-weight:700; color:#475569;">Reference Document</label>
                                     <div>
-                                        <input type="file" id="doc-sim-ref-file" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml" style="display:none;" onchange="window.uploadDocToTargetInput(this.files[0], 'doc-sim-ref', this)">
+                                        <input type="file" id="doc-sim-ref-file" accept=".pdf,.docx,.zip,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml,.html,.htm" style="display:none;" onchange="window.uploadDocToTargetInput(this.files[0], 'doc-sim-ref', this)">
                                         <button type="button" class="btn btn-secondary" onclick="document.getElementById('doc-sim-ref-file').click()" style="font-size:0.68rem; padding:2px 8px;">📄 Upload Ref</button>
                                     </div>
                                 </div>
@@ -2070,7 +2070,7 @@ Tax ID: 12-3456789</textarea>
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                                     <label style="font-size:0.75rem; font-weight:700; color:#475569;">Candidate Document (Near-Duplicate)</label>
                                     <div>
-                                        <input type="file" id="doc-sim-cand-file" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml" style="display:none;" onchange="window.uploadDocToTargetInput(this.files[0], 'doc-sim-cand', this)">
+                                        <input type="file" id="doc-sim-cand-file" accept=".pdf,.docx,.zip,.txt,.md,.csv,.tsv,.json,.log,.yaml,.yml,.xml,.html,.htm" style="display:none;" onchange="window.uploadDocToTargetInput(this.files[0], 'doc-sim-cand', this)">
                                         <button type="button" class="btn btn-secondary" onclick="document.getElementById('doc-sim-cand-file').click()" style="font-size:0.68rem; padding:2px 8px;">📄 Upload Candidate</button>
                                     </div>
                                 </div>

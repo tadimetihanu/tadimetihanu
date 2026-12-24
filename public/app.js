@@ -5535,7 +5535,7 @@ window.clearUploadedDocMlFile = () => {
     if (fileInput) fileInput.value = '';
     const statusEl = document.getElementById('doc-ml-upload-status');
     if (statusEl) {
-        statusEl.textContent = 'Drag & drop or browse (.pdf, .docx, .txt, .md, .csv, .json, .log) — auto-fills Classification, NER, Summarization & Similarity.';
+        statusEl.textContent = 'Drag & drop or browse (.pdf, .docx, .zip, .txt, .md, .csv, .json, .log, .html) — auto-fills Classification, NER, Summarization & Similarity.';
         statusEl.style.color = '#64748b';
     }
     window.loadDocSample('invoice');
